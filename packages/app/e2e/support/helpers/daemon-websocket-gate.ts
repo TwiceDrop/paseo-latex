@@ -635,7 +635,8 @@ export async function installDaemonWebSocketGate(page: Page, options: { port?: n
       acceptingConnections = true;
     },
     holdNextClientRequest(type: string, matches?: (request: ClientRequest) => boolean): void {
-      shouldHoldClientRequest = (request) => request.type === type && (!matches || matches(request));
+      shouldHoldClientRequest = (request) =>
+        request.type === type && (!matches || matches(request));
       heldClientRequest = null;
     },
     waitForHeldClientRequest(): Promise<void> {

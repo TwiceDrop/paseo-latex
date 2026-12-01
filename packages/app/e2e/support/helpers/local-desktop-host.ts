@@ -16,7 +16,12 @@ export async function installLocalDesktopHost(
     throw new Error("E2E_SERVER_ID is not set");
   }
   await page.addInitScript(
-    (localHost: { serverId: string; directory: string; platform: string; fileManager: string | null }) => {
+    (localHost: {
+      serverId: string;
+      directory: string;
+      platform: string;
+      fileManager: string | null;
+    }) => {
       const editor = localHost.fileManager
         ? {
             listTargets: async () => [
