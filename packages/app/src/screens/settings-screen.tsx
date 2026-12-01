@@ -558,6 +558,11 @@ function DesktopUpdateProgressBar({ percent }: { percent: number }) {
   );
 }
 
+function getUpdateDownloadPercent(active: boolean, progress: { percent: number } | null | undefined) {
+  if (!active || !progress) return null;
+  return Math.max(0, Math.min(100, Math.round(progress.percent)));
+}
+
 function DesktopAppUpdateRow() {
   const { t } = useTranslation();
   const { settings, updateSettings } = useSettings();
@@ -630,10 +635,7 @@ function DesktopAppUpdateRow() {
   const isUpdateActionable = status === "available" && availableUpdate?.hasUpdate === true;
   const readyUpdateVersion = isUpdateReady ? availableUpdate?.latestVersion : null;
   const actionableVersion = isUpdateActionable ? availableUpdate?.latestVersion : null;
-  const downloadPercent =
-    (isInstalling || status === "pending") && downloadProgress
-      ? Math.max(0, Math.min(100, Math.round(downloadProgress.percent)))
-      : null;
+  const downloadPercent = getUpdateDownloadPercent(isInstalling || status === "pending", downloadProgress);
 
   const handleInstallUpdate = useCallback(() => {
     if (!isDesktopApp) {

@@ -78,7 +78,7 @@ it("checks personal revisions through the initial CNB provider without resetting
     const suffixes: Partial<Record<NodeJS.Platform, string>> = { linux: "-linux", darwin: "-mac" };
     const suffix = suffixes[process.platform] ?? "";
     const expectedPath = `${new URL(LATEX_UPDATE_FEED).pathname}/latest${suffix}.yml`;
-    expect(paths.map((path) => new URL(path, "http://127.0.0.1").pathname)).toEqual(
+    expect(paths.map((requestPath) => new URL(requestPath, "http://127.0.0.1").pathname)).toEqual(
       Array(5).fill(expectedPath),
     );
   } finally {
