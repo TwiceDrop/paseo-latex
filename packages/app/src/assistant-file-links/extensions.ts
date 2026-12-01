@@ -8,6 +8,7 @@ export const ASSISTANT_FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   "csv",
   "cs",
   "css",
+  "csv",
   "cts",
   "cxx",
   "doc",

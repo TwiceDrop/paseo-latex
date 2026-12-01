@@ -13,8 +13,10 @@ import {
   shareMessageAttachments,
 } from "@/attachments/shared-message-runtime";
 import { getAgentAttachmentPillContent } from "@/attachments/attachment-pill-content";
-import { encodeImages } from "@/utils/encode-images";
+import { useDaemonUploadedImage } from "@/attachments/use-daemon-uploaded-image";
+import type { DaemonUploadedImageAttachment, UserMessageImageAttachment } from "@/types/stream";
 import {
+  encodeAttachmentsForSend,
   persistAttachmentFromBytes,
   resolveAttachmentPreviewUrl,
   releaseAttachmentPreviewUrl,
@@ -56,16 +58,18 @@ export interface UserMessageAttachmentProps {
   agentId?: string;
   clientMessageId?: string;
   messageId?: string;
-  images?: AttachmentMetadata[];
+  images?: UserMessageImageAttachment[];
   attachments?: AgentAttachment[];
   isPending: boolean;
 }
 
 export function UserMessageAttachments(props: UserMessageAttachmentProps) {
   const { t } = useTranslation();
-  const images = props.images ?? EMPTY_IMAGES;
+  const timelineImages = props.images ?? EMPTY_IMAGES;
+  const images = useMemo(() => timelineImages.filter(image => image.storageType !== "daemon-upload"), [timelineImages]);
+  const hasHostImages = timelineImages.length !== images.length;
   const attachments = props.attachments ?? EMPTY_ATTACHMENTS;
-  const { query, enabled, connected } = useSharedAttachments(props, images, attachments);
+  const { query, enabled, connected } = useSharedAttachments(props, images, attachments, hasHostImages);
   const [lightbox, setLightbox] = useState<AttachmentMetadata | null>(null);
   const close = useCallback(() => setLightbox(null), []);
   const lightboxSource = useMemo(
@@ -75,14 +79,14 @@ export function UserMessageAttachments(props: UserMessageAttachmentProps) {
   const shownAttachments = attachments.length
     ? attachments
     : (query.data?.attachments ?? EMPTY_ATTACHMENTS);
-  const remoteImages = query.data?.images ?? [];
+  const remoteImages = hasHostImages ? [] : (query.data?.images ?? []);
   const refetch = query.refetch;
   const retry = useCallback(() => {
     void refetch();
   }, [refetch]);
   return (
     <>
-      {images.length || remoteImages.length ? (
+      {timelineImages.length || remoteImages.length ? (
         <View style={styles.row}>
           {remoteImages.length
             ? remoteImages.map((image, index) => (
@@ -96,7 +100,9 @@ export function UserMessageAttachments(props: UserMessageAttachmentProps) {
                   localImage={images[index]}
                 />
               ))
-            : images.map((image) => (
+            : timelineImages.map((image) => image.storageType === "daemon-upload" ? (
+                <HostImage key={image.id} image={image} client={props.client} serverId={props.serverId} onOpen={setLightbox} />
+              ) : (
                 <LocalImage key={image.id} image={image} onOpen={setLightbox} />
               ))}
         </View>
@@ -133,6 +139,7 @@ function useSharedAttachments(
   props: UserMessageAttachmentProps,
   images: AttachmentMetadata[],
   attachments: AgentAttachment[],
+  hasHostImages: boolean,
 ) {
   const active = useRetainedPanelActive();
   const visible = useAppVisible();
@@ -177,7 +184,7 @@ function useSharedAttachments(
           clientMessageId: props.clientMessageId,
           images,
           attachments,
-          encodedImages: await encodeImages(images),
+          encodedImages: await encodeAttachmentsForSend(images),
         });
       }
       if (shared && props.agentId && props.messageId && (images.length || attachments.length))
@@ -186,6 +193,16 @@ function useSharedAttachments(
     },
   });
   return { query, enabled, connected };
+}
+
+function HostImage({ image, client, serverId, onOpen }: {
+  image: DaemonUploadedImageAttachment;
+  client?: DaemonClient | null;
+  serverId?: string;
+  onOpen: (image: AttachmentMetadata) => void;
+}) {
+  const resolved = useDaemonUploadedImage({ image, client, serverId });
+  return resolved ? <LocalImage image={resolved} onOpen={onOpen} /> : <ActivityIndicator />;
 }
 
 function LocalImage({

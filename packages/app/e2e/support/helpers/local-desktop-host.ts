@@ -6,16 +6,34 @@ import type { Page } from "@playwright/test";
 export async function installLocalDesktopHost(
   page: Page,
   directory: string,
-  platform = "linux",
+  // `fileManager` adds the editor bridge: a file manager of that name, and the default-app opener.
+  options: string | { fileManager?: string | null } = {},
 ): Promise<void> {
+  const platform = typeof options === "string" ? options : "linux";
+  const fileManager = typeof options === "string" ? null : (options.fileManager ?? null);
   const serverId = process.env.E2E_SERVER_ID;
   if (!serverId) {
     throw new Error("E2E_SERVER_ID is not set");
   }
   await page.addInitScript(
-    (localHost: { serverId: string; directory: string; platform: string }) => {
+    (localHost: { serverId: string; directory: string; platform: string; fileManager: string | null }) => {
+      const editor = localHost.fileManager
+        ? {
+            listTargets: async () => [
+              {
+                id: "file-manager",
+                label: localHost.fileManager,
+                kind: "file-manager",
+                icon: { kind: "symbol", name: "folder" },
+              },
+            ],
+            openTarget: async () => undefined,
+            openDefaultApp: async () => undefined,
+          }
+        : undefined;
       (window as unknown as { paseoDesktop: unknown }).paseoDesktop = {
         platform: localHost.platform,
+        editor,
         invoke: async (command: string) => {
           if (command === "desktop_daemon_status") {
             return {
@@ -37,6 +55,6 @@ export async function installLocalDesktopHost(
         webUtils: { getPathForFile: (file: File) => `${localHost.directory}/${file.name}` },
       };
     },
-    { serverId, directory, platform },
+    { serverId, directory, platform, fileManager },
   );
 }

@@ -1,7 +1,7 @@
 {
   "upstream": {
-    "tag": "v0.17.2",
-    "commit": "b2ca56ee73cb039d65ef23bc3b4bf17f7a650fa0"
+    "tag": "v0.18.2",
+    "commit": "7762ce06398a365a31befd507da9319d0175b6b6"
   },
   "features": [
     {
@@ -10,7 +10,7 @@
         "packages/app/src/components/markdown/",
         "packages/app/src/assistant-selection-copy/",
         "packages/app/src/utils/assistant-markdown-parser",
-        "patches/react-native-enriched-markdown",
+        "packages/react-native-enriched-markdown/android/src/math/",
         "packages/app/e2e/browser/mermaid-"
       ],
       "contract": "Native RaTeX / web KaTeX, streaming TeX boundaries and source copying; no Host plugin required."

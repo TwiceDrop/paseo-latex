@@ -7,7 +7,11 @@ import { createSharedMessageStore, type SharedAttachmentClient } from "./shared-
 export interface SharedMessageClient extends SharedAttachmentClient {
   getLastServerInfoMessage(): {
     serverId: string;
-    features?: { workspaceFileEditing?: boolean; canonicalSubmittedPrompts?: boolean };
+    features?: {
+      workspaceFileEditing?: boolean;
+      canonicalSubmittedPrompts?: boolean;
+      uploadedImageAttachments?: boolean;
+    };
   } | null;
 }
 const stores = new WeakMap<
