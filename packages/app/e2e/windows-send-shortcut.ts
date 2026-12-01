@@ -12,6 +12,7 @@ import {
   type IsolatedHostDaemon,
 } from "./support/helpers/isolated-host-daemon";
 import { openSettings } from "./support/helpers/app";
+import { openSettingsSection } from "./support/helpers/settings";
 import { openSessions } from "./support/helpers/archive-tab";
 import { seedMockAgentWorkspace } from "./support/helpers/mock-agent";
 import { typeBeforeMenuFilters } from "./support/helpers/slash-menu";
@@ -30,6 +31,7 @@ async function verifyShortcut(
   });
   try {
     await openSettings(page);
+    await openSettingsSection(page, "chat");
     const selector = page.getByRole("button", { name: /^Send shortcut:/ });
     await selector.click();
     await page.getByRole("menuitem", { name: shortcut, exact: true }).click();

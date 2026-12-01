@@ -1,5 +1,6 @@
 import { expect, test } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
+import { openSettingsSection } from "../support/helpers/settings";
 import { installLocalDesktopHost } from "../support/helpers/local-desktop-host";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 
@@ -12,6 +13,7 @@ test("a compact Windows window keeps the chosen send shortcut", async ({ page })
     await installLocalDesktopHost(page, agent.cwd, "win32");
     await gotoAppShell(page);
     await openSettings(page);
+    await openSettingsSection(page, "chat");
     const selector = page.getByRole("button", { name: /^Send shortcut:/ });
     await expect(selector).toHaveAccessibleName("Send shortcut: Enter");
     await selector.click();
@@ -32,6 +34,7 @@ test("a compact Windows window keeps the chosen send shortcut", async ({ page })
 
     await page.setViewportSize({ width: 1280, height: 880 });
     await openSettings(page);
+    await openSettingsSection(page, "chat");
     await expect(selector).toHaveAccessibleName("Send shortcut: Ctrl+Enter");
     await selector.click();
     await page.getByRole("menuitem", { name: "Enter", exact: true }).click();
