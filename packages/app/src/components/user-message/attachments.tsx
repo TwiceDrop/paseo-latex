@@ -73,6 +73,10 @@ export function UserMessageAttachments(props: UserMessageAttachmentProps) {
   const hasHostImages = timelineImages.length !== images.length;
   const attachments = props.attachments ?? EMPTY_ATTACHMENTS;
   const { query, enabled, connected } = useSharedAttachments(props, images, attachments);
+  // A reconnect may reuse the same DaemonClient. Clearing the read client while offline
+  // restarts an interrupted Host image read when that connection becomes ready again.
+  const hostImageClient =
+    props.serverId && connected ? getHostRuntimeStore().getClient(props.serverId) : null;
   const [lightbox, setLightbox] = useState<AttachmentMetadata | null>(null);
   const close = useCallback(() => setLightbox(null), []);
   const lightboxSource = useMemo(
@@ -108,7 +112,7 @@ export function UserMessageAttachments(props: UserMessageAttachmentProps) {
                   <HostImage
                     key={image.id}
                     image={image}
-                    client={props.client}
+                    client={props.serverId ? hostImageClient : props.client}
                     serverId={props.serverId}
                     onOpen={setLightbox}
                   />
