@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { afterEach, expect, it, vi } from "vitest";
 import { WindowLayoutProvider, WindowLayoutSurface } from "@/window-layout";
+import runtimeHtml from "./runtime/mermaid.gen.html?raw";
 import { MermaidFullscreenViewer } from "./fullscreen-viewer.web";
 
 vi.stubGlobal("React", React);
@@ -24,6 +25,7 @@ it("keeps the close button below the status bar when opened from a wide layout",
           <WindowLayoutSurface compact={false} style={surfaceStyle}>
             <MermaidFullscreenViewer
               source={"graph TD\n  A --> B"}
+              runtimeHtml={runtimeHtml}
               colorScheme="light"
               onClose={noClose}
             />

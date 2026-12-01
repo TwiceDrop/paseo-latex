@@ -66,10 +66,18 @@ export interface UserMessageAttachmentProps {
 export function UserMessageAttachments(props: UserMessageAttachmentProps) {
   const { t } = useTranslation();
   const timelineImages = props.images ?? EMPTY_IMAGES;
-  const images = useMemo(() => timelineImages.filter(image => image.storageType !== "daemon-upload"), [timelineImages]);
+  const images = useMemo(
+    () => timelineImages.filter((image) => image.storageType !== "daemon-upload"),
+    [timelineImages],
+  );
   const hasHostImages = timelineImages.length !== images.length;
   const attachments = props.attachments ?? EMPTY_ATTACHMENTS;
-  const { query, enabled, connected } = useSharedAttachments(props, images, attachments, hasHostImages);
+  const { query, enabled, connected } = useSharedAttachments(
+    props,
+    images,
+    attachments,
+    hasHostImages,
+  );
   const [lightbox, setLightbox] = useState<AttachmentMetadata | null>(null);
   const close = useCallback(() => setLightbox(null), []);
   const lightboxSource = useMemo(
@@ -100,11 +108,19 @@ export function UserMessageAttachments(props: UserMessageAttachmentProps) {
                   localImage={images[index]}
                 />
               ))
-            : timelineImages.map((image) => image.storageType === "daemon-upload" ? (
-                <HostImage key={image.id} image={image} client={props.client} serverId={props.serverId} onOpen={setLightbox} />
-              ) : (
-                <LocalImage key={image.id} image={image} onOpen={setLightbox} />
-              ))}
+            : timelineImages.map((image) =>
+                image.storageType === "daemon-upload" ? (
+                  <HostImage
+                    key={image.id}
+                    image={image}
+                    client={props.client}
+                    serverId={props.serverId}
+                    onOpen={setLightbox}
+                  />
+                ) : (
+                  <LocalImage key={image.id} image={image} onOpen={setLightbox} />
+                ),
+              )}
         </View>
       ) : null}
       {shownAttachments.length ? (
@@ -148,6 +164,7 @@ function useSharedAttachments(
   const enabled = Boolean(
     active &&
     visible &&
+    !(hasHostImages && attachments.length === 0) &&
     connected &&
     props.client &&
     !props.isPending &&
@@ -179,12 +196,14 @@ function useSharedAttachments(
       const client = currentAttachmentClient(props.serverId);
       const store = getSharedMessageStore(client);
       let shared = await store.read(props);
-      if (!shared && props.clientMessageId && (images.length || attachments.length)) {
+      // A modern Host carries its own image references in the submitted message.
+      const legacyImages = features?.uploadedImageAttachments ? EMPTY_IMAGES : images;
+      if (!shared && props.clientMessageId && (legacyImages.length || attachments.length)) {
         shared = await shareMessageAttachments(client, {
           clientMessageId: props.clientMessageId,
-          images,
+          images: legacyImages,
           attachments,
-          encodedImages: await encodeAttachmentsForSend(images),
+          encodedImages: await encodeAttachmentsForSend(legacyImages),
         });
       }
       if (shared && props.agentId && props.messageId && (images.length || attachments.length))
@@ -195,7 +214,12 @@ function useSharedAttachments(
   return { query, enabled, connected };
 }
 
-function HostImage({ image, client, serverId, onOpen }: {
+function HostImage({
+  image,
+  client,
+  serverId,
+  onOpen,
+}: {
   image: DaemonUploadedImageAttachment;
   client?: DaemonClient | null;
   serverId?: string;
