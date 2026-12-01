@@ -519,7 +519,7 @@ test("Docker packaging runs on main while Nix verifies packaging PRs on Linux", 
   assert.doesNotMatch(nix, /dorny\/paths-filter/);
   assert.match(
     jobBlocks(nix).get("build-desktop-darwin").join("\n"),
-    /^    if: \$\{\{ github\.event_name != 'pull_request' \}\}$/m,
+    /^    if: \$\{\{ github\.repository == 'getpaseo\/paseo' && github\.event_name != 'pull_request' \}\}$/m,
     "Nix PR checks run the Linux build and daemon smoke without allocating macOS runners",
   );
 });
