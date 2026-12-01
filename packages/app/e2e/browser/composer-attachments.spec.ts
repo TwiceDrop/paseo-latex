@@ -395,7 +395,11 @@ for (const mode of ["existing chat", "initial prompt"] as const) {
       const receiver = await second.newPage();
       const reconnectGate =
         mode === "existing chat" ? await installDaemonWebSocketGate(receiver) : null;
-      reconnectGate?.holdNextClientRequest("file_explorer_request");
+      reconnectGate?.holdNextClientRequest(
+        "file_explorer_request",
+        (request) =>
+          typeof request.path === "string" && request.path.includes(".paseo-latex/attachments-v1/"),
+      );
       const diagnostics: string[] = [];
       receiver.on("console", (m) => {
         if (m.type() === "error") diagnostics.push(m.text());

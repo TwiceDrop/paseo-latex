@@ -72,12 +72,7 @@ export function UserMessageAttachments(props: UserMessageAttachmentProps) {
   );
   const hasHostImages = timelineImages.length !== images.length;
   const attachments = props.attachments ?? EMPTY_ATTACHMENTS;
-  const { query, enabled, connected } = useSharedAttachments(
-    props,
-    images,
-    attachments,
-    hasHostImages,
-  );
+  const { query, enabled, connected } = useSharedAttachments(props, images, attachments);
   const [lightbox, setLightbox] = useState<AttachmentMetadata | null>(null);
   const close = useCallback(() => setLightbox(null), []);
   const lightboxSource = useMemo(
@@ -155,7 +150,6 @@ function useSharedAttachments(
   props: UserMessageAttachmentProps,
   images: AttachmentMetadata[],
   attachments: AgentAttachment[],
-  hasHostImages: boolean,
 ) {
   const active = useRetainedPanelActive();
   const visible = useAppVisible();
@@ -164,7 +158,6 @@ function useSharedAttachments(
   const enabled = Boolean(
     active &&
     visible &&
-    !(hasHostImages && attachments.length === 0) &&
     connected &&
     props.client &&
     !props.isPending &&
@@ -195,6 +188,7 @@ function useSharedAttachments(
       // Reconnection can replace the client before React commits the new props.
       const client = currentAttachmentClient(props.serverId);
       const store = getSharedMessageStore(client);
+      // Provider history can retain the image reference while omitting other files in the message.
       let shared = await store.read(props);
       // A modern Host carries its own image references in the submitted message.
       const legacyImages = features?.uploadedImageAttachments ? EMPTY_IMAGES : images;

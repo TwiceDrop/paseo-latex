@@ -307,7 +307,7 @@ export async function installDaemonWebSocketGate(page: Page, options: { port?: n
   let holdingTimelineAgentId: string | null = null;
   const heldTimelineResponses: Array<() => void> = [];
   const heldTimelineResponseWaiters = new Set<() => void>();
-  let heldClientRequestType: string | null = null;
+  let shouldHoldClientRequest: ((request: ClientRequest) => boolean) | null = null;
   let heldClientRequest: { server: WebSocketRoute; message: string | Buffer } | null = null;
   let resolveHeldClientRequest: (() => void) | null = null;
   const pendingServerMessageHolds = new Map<string, PendingServerMessageHold>();
@@ -482,7 +482,7 @@ export async function installDaemonWebSocketGate(page: Page, options: { port?: n
         requests.push(request);
         clientRequests.set(request.type, requests);
       }
-      if (request?.type === heldClientRequestType) {
+      if (request && shouldHoldClientRequest?.(request)) {
         heldClientRequest = { server, message };
         resolveHeldClientRequest?.();
         resolveHeldClientRequest = null;
@@ -634,8 +634,8 @@ export async function installDaemonWebSocketGate(page: Page, options: { port?: n
       reconnectWithFreshClient = true;
       acceptingConnections = true;
     },
-    holdNextClientRequest(type: string): void {
-      heldClientRequestType = type;
+    holdNextClientRequest(type: string, matches?: (request: ClientRequest) => boolean): void {
+      shouldHoldClientRequest = (request) => request.type === type && (!matches || matches(request));
       heldClientRequest = null;
     },
     waitForHeldClientRequest(): Promise<void> {
@@ -648,11 +648,11 @@ export async function installDaemonWebSocketGate(page: Page, options: { port?: n
       if (!heldClientRequest) throw new Error("No held client request to release");
       heldClientRequest.server.send(heldClientRequest.message);
       heldClientRequest = null;
-      heldClientRequestType = null;
+      shouldHoldClientRequest = null;
     },
     discardHeldClientRequest(): void {
       heldClientRequest = null;
-      heldClientRequestType = null;
+      shouldHoldClientRequest = null;
       resolveHeldClientRequest = null;
     },
     holdNextServerMessage(type: string): void {
