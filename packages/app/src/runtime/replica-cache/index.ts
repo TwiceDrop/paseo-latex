@@ -985,6 +985,8 @@ export class ReplicaCache {
   private pendingUpserts = new Map<string, StructuredReplicaUpsert>();
   private pendingDeletes = new Map<string, ReplicaRowKey>();
   private pendingBaselines = new Set<string>();
+  private activeWrite: { changes: PendingReplicaChanges; done: Promise<boolean> } | null = null;
+  private readonly hostOperations = new Map<string, Promise<void>>();
   // Hosts whose stored directory was evicted. Only a baseline stores their directory again.
   private readonly invalidatedHosts = new Set<string>();
   private readonly maxBytes: number;
@@ -1097,15 +1099,18 @@ export class ReplicaCache {
     try {
       await this.prepareStore();
       while (this.activeServerIds.has(serverId)) {
-        // A read may only answer from rows the store already holds, so it waits for this host's
-        // accepted commits to land. A store that rejects them will keep rejecting them: fail closed
-        // rather than re-attempt the write on every pass. A write rejected for another host leaves
-        // this host's stored rows readable.
         const read: ReplicaRead = { serverId, kinds, ids, invalidated: false };
         this.activeReads.add(read);
         try {
-          if (!(await this.syncPending()) && this.hasPendingHostChanges(serverId)) return [];
-          if (read.invalidated || this.hasPendingReadChanges(read)) continue;
+          const hostOperation = this.hostOperations.get(serverId);
+          if (hostOperation) {
+            await hostOperation;
+            continue;
+          }
+          // A read returns durable data. Wait only for writes that can change the answer.
+          const write = this.pendingWriteForRead(read);
+          if (write && !(await write) && this.hasPendingReadChanges(read)) return [];
+          if (write) continue;
           const rows = await this.rowStore.read(serverId, kinds, ids);
           if (
             this.activeServerIds.has(serverId) &&
@@ -1273,7 +1278,7 @@ export class ReplicaCache {
       this.removeStoredHost(serverId);
       this.dropPendingHostChanges(serverId);
       this.invalidatedHosts.delete(serverId);
-      this.queueOperation(() => this.rowStore.deleteHost(serverId));
+      this.queueHostOperation([serverId], () => this.rowStore.deleteHost(serverId));
     }
   }
 
@@ -1297,18 +1302,14 @@ export class ReplicaCache {
     }
     this.renamePendingHostChanges(oldServerId, newServerId);
     if (this.activeServerIds.delete(oldServerId)) this.activeServerIds.add(newServerId);
-    this.queueOperation(() => this.rowStore.renameHost(oldServerId, newServerId));
+    this.queueHostOperation([oldServerId, newServerId], () =>
+      this.rowStore.renameHost(oldServerId, newServerId),
+    );
   }
 
   async flush(): Promise<void> {
-    await this.syncPending();
-  }
-
-  /** Resolves to whether every pending change reached the store. */
-  private async syncPending(): Promise<boolean> {
-    const persisted = await this.persist();
-    await this.writeQueue.catch(() => undefined);
-    return persisted;
+    await this.persist();
+    await this.writeQueue;
   }
 
   private async flushPending(): Promise<void> {
@@ -1325,6 +1326,7 @@ export class ReplicaCache {
       .catch(() => undefined)
       .then(async () => {
         const pending = this.drainPendingChanges();
+        this.activeWrite = { changes: pending, done: write };
         try {
           await this.prepareStore();
           await this.ensureStoredIndex();
@@ -1350,6 +1352,8 @@ export class ReplicaCache {
           this.restorePendingChanges(pending);
           if (this.hasPendingChanges()) this.schedulePersist();
           return false;
+        } finally {
+          this.activeWrite = null;
         }
         return true;
       });
@@ -1385,6 +1389,13 @@ export class ReplicaCache {
     );
   }
 
+  private pendingWriteForRead(read: ReplicaRead): Promise<boolean> | undefined {
+    const writing = this.activeWrite;
+    if (writing && this.writeAffectsRead(writing.changes, read)) return writing.done;
+    if (this.hasPendingReadChanges(read)) return this.persist();
+    return undefined;
+  }
+
   private hasPendingReadChanges(read: ReplicaRead): boolean {
     if (
       this.pendingBaselines.has(read.serverId) &&
@@ -1415,15 +1426,12 @@ export class ReplicaCache {
     }
   }
 
-  private hasPendingHostChanges(serverId: string): boolean {
-    if (this.pendingBaselines.has(serverId)) return true;
-    for (const row of this.pendingUpserts.values()) {
-      if (row.serverId === serverId) return true;
-    }
-    for (const row of this.pendingDeletes.values()) {
-      if (row.serverId === serverId) return true;
-    }
-    return false;
+  private writeAffectsRead(changes: PendingReplicaChanges, read: ReplicaRead): boolean {
+    return (
+      (changes.baselines.has(read.serverId) && read.kinds.some((kind) => kind !== "timeline")) ||
+      changes.upserts.some((row) => matchesReplicaRead(read, row)) ||
+      changes.deletes.some((row) => matchesReplicaRead(read, row))
+    );
   }
 
   private drainPendingChanges(): PendingReplicaChanges {
@@ -1599,6 +1607,7 @@ export class ReplicaCache {
       // Only after the delete commits: a failed eviction leaves the rows stored, and writers that
       // check this set must keep their checkpoint in step with those rows.
       this.invalidatedHosts.add(serverId);
+      this.invalidateHostReads(serverId);
       this.removeStoredHost(serverId);
     }
 
@@ -1672,6 +1681,17 @@ export class ReplicaCache {
       return undefined;
     });
     return this.storedIndexPromise;
+  }
+
+  private queueHostOperation(serverIds: string[], operation: () => Promise<void>): void {
+    const done = this.queueOperation(operation);
+    for (const id of serverIds) this.hostOperations.set(id, done);
+    void done.then(() => {
+      for (const id of serverIds) {
+        if (this.hostOperations.get(id) === done) this.hostOperations.delete(id);
+      }
+      return undefined;
+    });
   }
 
   private queueOperation(operation: () => Promise<void>): Promise<void> {

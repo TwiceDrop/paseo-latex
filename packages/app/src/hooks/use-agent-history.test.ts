@@ -157,7 +157,7 @@ describe("fetchAgentHistoryPage", () => {
     expect(client.calls).toEqual([
       {
         sort: [{ key: "updated_at", direction: "desc" }],
-        page: { limit: 200 },
+        page: { limit: 60 },
       } satisfies FetchAgentHistoryOptions,
     ]);
     expect(page.agents.map((agent) => agent.id)).toEqual(["history-1"]);
@@ -186,7 +186,7 @@ describe("fetchAgentHistoryPage", () => {
 
     expect(client.calls.at(-1)).toEqual({
       sort: [{ key: "updated_at", direction: "desc" }],
-      page: { limit: 200, cursor: "cursor-2" },
+      page: { limit: 60, cursor: "cursor-2" },
     } satisfies FetchAgentHistoryOptions);
   });
 

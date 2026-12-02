@@ -3108,6 +3108,7 @@ export class HostRuntimeStore {
     serverId: string,
     agentId: string,
     request: Parameters<DaemonClient["fetchAgentTimeline"]>[1],
+    options?: { subscribedBeforeFetch: boolean },
   ): Promise<Awaited<ReturnType<DaemonClient["fetchAgentTimeline"]>>> {
     const directory = this.directorySyncByServer.get(serverId);
     if (!directory) throw new Error(`Unknown host runtime for serverId ${serverId}`);
@@ -3115,7 +3116,7 @@ export class HostRuntimeStore {
     const page = await directory.fetchTimeline(agentId, request);
     if (owner && useSessionStore.getState().sessions[serverId]?.viewedTimelineSync === owner) {
       owner.flushStreamAgent(agentId);
-      owner.applyTimelineResponse(page);
+      owner.applyTimelineResponse(page, options?.subscribedBeforeFetch);
     }
     return page;
   }

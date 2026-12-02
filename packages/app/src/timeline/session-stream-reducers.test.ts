@@ -1579,40 +1579,60 @@ describe("processTimelineResponse", () => {
     });
   });
 
-  it("performs bootstrap tail init with catch-up side effect", () => {
-    const result = processTimelineResponse({
-      ...baseTimelineInput,
-      isInitializing: true,
-      hasActiveInitDeferred: true,
-      initRequestDirection: "tail",
-      payload: {
-        ...baseTimelineInput.payload,
-        direction: "tail",
+  it.each([
+    { subscribed: false, liveSeq: null, gap: false, catchesUp: true },
+    { subscribed: true, liveSeq: null, gap: false, catchesUp: false },
+    { subscribed: true, liveSeq: 5, gap: false, catchesUp: false },
+    { subscribed: true, liveSeq: 7, gap: false, catchesUp: true },
+    { subscribed: true, liveSeq: null, gap: true, catchesUp: true },
+  ])(
+    "bootstraps a tail with $subscribed subscription, live seq $liveSeq and gap $gap",
+    ({ subscribed, liveSeq, gap, catchesUp }) => {
+      const result = processTimelineResponse({
+        ...baseTimelineInput,
+        subscribedBeforeFetch: subscribed,
+        currentHead:
+          liveSeq === null
+            ? []
+            : [
+                {
+                  ...makeAssistantItem("live", "live"),
+                  timelineCursor: { epoch: "epoch-1", seq: liveSeq },
+                },
+              ],
+        isInitializing: true,
+        hasActiveInitDeferred: true,
+        initRequestDirection: "tail",
+        payload: {
+          ...baseTimelineInput.payload,
+          direction: "tail",
+          gap,
+          epoch: "epoch-1",
+          startCursor: { seq: 1 },
+          endCursor: { seq: 5 },
+          window: { minSeq: 1, maxSeq: 5, nextSeq: 6 },
+          entries: [
+            makeTimelineEntry(1, "first", "user_message"),
+            makeTimelineEntry(2, "reply", "assistant_message", 5),
+          ],
+        },
+      });
+
+      // Bootstrap tail replaces
+      expect(result.tail.length).toBeGreaterThan(0);
+      expect(result.cursorChanged).toBe(true);
+      expect(result.cursor).toEqual({
         epoch: "epoch-1",
-        startCursor: { seq: 1 },
-        endCursor: { seq: 5 },
-        entries: [makeTimelineEntry(1, "first"), makeTimelineEntry(5, "last")],
-      },
-    });
+        startSeq: 1,
+        endSeq: 5,
+      });
 
-    // Bootstrap tail replaces
-    expect(result.tail.length).toBeGreaterThan(0);
-    expect(result.head).toEqual([]);
-    expect(result.cursorChanged).toBe(true);
-    expect(result.cursor).toEqual({
-      epoch: "epoch-1",
-      startSeq: 1,
-      endSeq: 5,
-    });
-
-    // Should have catch-up side effect
-    const catchUp = result.sideEffects.find((e) => e.type === "catch_up");
-    expect(catchUp).toBeDefined();
-    expect(catchUp!.type === "catch_up" && catchUp!.cursor).toEqual({
-      epoch: "epoch-1",
-      endSeq: 5,
-    });
-  });
+      expect(result.initResolution).toBe("resolve");
+      expect(result.sideEffects.filter((effect) => effect.type === "catch_up")).toEqual(
+        catchesUp ? [{ type: "catch_up", cursor: { epoch: "epoch-1", endSeq: 5 } }] : [],
+      );
+    },
+  );
 
   it("appends incrementally for contiguous seqs", () => {
     const existingCursor: TimelineCursor = {

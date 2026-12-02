@@ -71,7 +71,10 @@ import { useArchiveAgent } from "@/hooks/use-archive-agent";
 import { useWorkspaceArchiveUndoRestoringAgent } from "@/workspace/archive-undo";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useContainerWidthBelow } from "@/hooks/use-container-width";
-import { reconcileMissingAgentStateWithPresentAgent } from "@/panels/agent-panel-load-state";
+import {
+  reconcileMissingAgentStateWithPresentAgent,
+  sameAgentProjectPlacement,
+} from "@/panels/agent-panel-load-state";
 import { useAgentPanelLookup } from "@/panels/use-agent-panel-lookup";
 import { TimelineSyncStatus } from "@/timeline/sync-status";
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
@@ -541,7 +544,7 @@ function AgentPanelBody({
         null
       );
     },
-    (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b),
+    sameAgentProjectPlacement,
   );
   const agentState = useSessionStore(
     useShallow((state) => selectChatAgentState(state, serverId, agentId)),
@@ -693,7 +696,7 @@ function ChatAgentContent({
         null
       );
     },
-    (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b),
+    sameAgentProjectPlacement,
   );
   const isInitializingFromMap = useSessionStore((state) =>
     agentId ? (state.sessions[serverId]?.initializingAgents?.get(agentId) ?? false) : false,

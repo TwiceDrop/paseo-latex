@@ -65,6 +65,16 @@ describe("history start pagination", () => {
     expect(h.settles).toBe(1);
     h.pagination.dispose();
   });
+  it("reveals measured short history immediately when there is no older page", () => {
+    const h = harness();
+    h.set({ hasOlderHistory: false, distanceFromHistoryStart: 200, isReady: false });
+    expect(h.pagination.state.visible).toBe(false);
+    h.set({ isReady: true });
+    expect(h.pagination.state).toEqual({ status: "dormant", visible: true });
+    expect(h.requests).toHaveLength(0);
+    expect(h.settles).toBe(0);
+    h.pagination.dispose();
+  });
   it("continues short pages and reveals on exhaustion", async () => {
     const h = harness();
     h.pagination.update();

@@ -80,7 +80,7 @@ export function createHistoryStartPagination(input: {
     }
     if (state.status === "settling" || state.status === "failed" || !geometry.isReady) return;
     const atStart = geometry.distanceFromHistoryStart <= HISTORY_START_THRESHOLD_PX;
-    if (state.status === "dormant" && !geometry.isUnderfilled) {
+    if (state.status === "dormant" && (!geometry.isUnderfilled || !geometry.hasOlderHistory)) {
       publish("dormant", true);
       return;
     }

@@ -45,6 +45,7 @@ class MemoryStorage implements ReplicaRowStore {
   nextWriteFailure: Error | null = null;
   persistentWriteFailure: Error | null = null;
   readGate: Promise<void> | null = null;
+  beforeApply: (() => Promise<void>) | null = null;
   onRead: (() => void) | null = null;
   /** Throws once a read goes past this count, so a non-terminating read loop fails the test. */
   readLimit: number | null = null;
@@ -94,6 +95,7 @@ class MemoryStorage implements ReplicaRowStore {
 
   async apply(changes: ReplicaRowChanges): Promise<void> {
     this.writes += 1;
+    await this.beforeApply?.();
     if (this.persistentWriteFailure) throw this.persistentWriteFailure;
     if (this.nextWriteFailure) {
       const error = this.nextWriteFailure;
@@ -1103,6 +1105,58 @@ describe("ReplicaCache", () => {
     ]);
   });
 
+  it("reads a timeline while an unrelated write to the same host is still in flight", async () => {
+    const storage = new MemoryStorage();
+    const cache = createCache(storage);
+    cache.commitTimeline(SERVER_ID, "agent-1", timeline("Persisted"));
+    await cache.flush();
+
+    const writing = deferred();
+    const release = deferred();
+    storage.beforeApply = () => {
+      writing.resolve();
+      return release.promise;
+    };
+    commitDirectory(cache, SERVER_ID, directory());
+    const flush = cache.flush();
+    await writing.promise;
+
+    try {
+      expect((await cache.readTimeline(SERVER_ID, "agent-1"))?.items).toEqual([
+        timelineItem("Persisted"),
+      ]);
+      expect(storage.writes).toBe(2);
+    } finally {
+      release.resolve();
+      await flush;
+    }
+  });
+
+  it("waits for an in-flight write to the requested timeline", async () => {
+    const storage = new MemoryStorage();
+    const cache = createCache(storage);
+    cache.commitTimeline(SERVER_ID, "agent-1", timeline("Old"));
+    await cache.flush();
+
+    const writing = deferred();
+    const release = deferred();
+    storage.beforeApply = () => {
+      writing.resolve();
+      return release.promise;
+    };
+    cache.commitTimeline(SERVER_ID, "agent-1", timeline("New"));
+    const flush = cache.flush();
+    await writing.promise;
+
+    const reads = storage.reads.length;
+    const reading = cache.readTimeline(SERVER_ID, "agent-1");
+    await Promise.resolve();
+    expect(storage.reads).toHaveLength(reads);
+    release.resolve();
+    await flush;
+    expect((await reading)?.items).toEqual([timelineItem("New")]);
+  });
+
   it("reads a persisted timeline across a concurrent directory commit", async () => {
     const storage = new MemoryStorage();
     const cache = createCache(storage);
@@ -1323,7 +1377,7 @@ describe("ReplicaCache", () => {
         const { cache, expectReads } = await streamingCache();
 
         expect((await cache.readWorkspace(SERVER_ID, "workspace-1"))?.workspace.name).toBe("main");
-        expectReads(2, 1);
+        expectReads(2);
         await cache.flush();
       });
 

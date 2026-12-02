@@ -247,7 +247,7 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
       isReady:
         isActive &&
         isAuthoritativeHistoryReady &&
-        (historyStartReadyRef.current || !geometry.isUnderfilled) &&
+        (historyStartReadyRef.current || !geometry.isUnderfilled || !hasOlderHistory) &&
         hasMeasuredViewport,
       progressKey: olderHistoryProgressKey,
     };

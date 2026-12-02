@@ -6,6 +6,7 @@ import {
   consumeForcedTimelineTailReplacement,
   createViewedTimelineSync,
   FRESHNESS_CHECK_QUIET_MS,
+  TIMELINE_CACHE_WAIT_MS,
   type TimelineResponsePayload,
   type ViewedTimelineStatus,
   type ViewedTimelineSyncPorts,
@@ -1551,34 +1552,39 @@ test("an unanswered check starts reporting pending after the delay and resolves 
   }
 });
 
-test("a slow cache read does not use up the delay for the daemon's answer", async () => {
-  vi.useFakeTimers();
-  try {
-    const world = freshnessWorld();
-    world.cacheGate = deferred<void>();
-    world.sync.setConnected(true);
-    world.show("pane", ["agent-a"]);
-    await world.nextCacheRequest();
+test.each([false, true])(
+  "a slow cache leaves the critical path with freshness support %s",
+  async (checksFreshness) => {
+    vi.useFakeTimers();
+    const world = checksFreshness ? freshnessWorld() : new TimelineWorld();
+    try {
+      world.cacheGate = deferred<void>();
+      world.sync.setConnected(true);
+      world.show("pane", ["agent-a"]);
+      await world.nextCacheRequest();
 
-    await vi.advanceTimersByTimeAsync(FRESHNESS_CHECK_QUIET_MS * 4);
-    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("checking");
+      await vi.advanceTimersByTimeAsync(TIMELINE_CACHE_WAIT_MS - 1);
+      world.expectNoPendingFetch();
+      await vi.advanceTimersByTimeAsync(1);
+      const membership = await world.nextMembership();
+      expect(membership.cursors).toEqual(checksFreshness ? {} : undefined);
+      world.expectNoPendingFetch();
+      membership.succeed();
+      const fetch = await world.nextFetch("agent-a");
+      expect(fetch.request.direction).toBe("tail");
+      fetch.respond({ hasNewer: false });
 
-    world.cursors.set("agent-a", { epoch: "cached", endSeq: 9 });
-    world.cacheGate.resolve();
-    const membership = await world.nextMembership();
-    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("checking");
-
-    await vi.advanceTimersByTimeAsync(FRESHNESS_CHECK_QUIET_MS);
-    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("pending");
-
-    membership.succeed({ "agent-a": "current" });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready");
-    world.sync.dispose();
-  } finally {
-    vi.useRealTimers();
-  }
-});
+      await vi.advanceTimersByTimeAsync(0);
+      expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready");
+      world.cacheGate.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      world.expectNoPendingFetch();
+    } finally {
+      world.sync.dispose();
+      vi.useRealTimers();
+    }
+  },
+);
 
 test("foregrounding a current chat checks over the subscription instead of fetching", async () => {
   const world = freshnessWorld();

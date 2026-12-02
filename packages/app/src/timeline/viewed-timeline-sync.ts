@@ -301,6 +301,7 @@ function applyAuthoritativeTimelineResponse(input: {
   serverId: string;
   payload: TimelineResponsePayload;
   cachedCursor?: AgentTimelineCursorState;
+  subscribedBeforeFetch?: boolean;
   recoverGap: (agentId: string, cursor: { epoch: string; endSeq: number }) => void;
   drainQueuedAgentMessage: (agentId: string) => void;
 }): boolean {
@@ -320,6 +321,7 @@ function applyAuthoritativeTimelineResponse(input: {
     isInitializing: session?.initializingAgents.get(agentId) === true,
     hasActiveInitDeferred: Boolean(activeInitDeferred),
     initRequestDirection: activeInitDeferred?.requestDirection ?? "tail",
+    subscribedBeforeFetch: input.subscribedBeforeFetch,
     sendingClientMessageIds: getSendingClientMessageIds(session?.messageSubmissions.get(agentId)),
   });
 
@@ -478,7 +480,7 @@ export type ViewedTimelineOwnerPorts = Omit<
 >;
 
 export interface ViewedTimelineOwner extends ViewedTimelineSync {
-  applyTimelineResponse(payload: TimelineResponsePayload): void;
+  applyTimelineResponse(payload: TimelineResponsePayload, subscribedBeforeFetch?: boolean): void;
   /**
    * Accepts one live stream event. Content is coalesced to the next frame; a turn boundary
    * commits the turn's queued content before its liveness changes, so the view never shows
@@ -575,7 +577,7 @@ export function createViewedTimelineOwner(input: {
       sync.replaceVisibleAgentIds(sourceId, agentIds);
       releaseHiddenArchivedTimelines();
     },
-    applyTimelineResponse(receivedPayload) {
+    applyTimelineResponse(receivedPayload, subscribedBeforeFetch) {
       // A read that answers after its archived chat was released must not bring it back.
       if (!isResident(receivedPayload.agentId)) return;
       const payload = consumeForcedTimelineTailReplacement(receivedPayload, forcedTailReplacements);
@@ -583,6 +585,7 @@ export function createViewedTimelineOwner(input: {
         serverId: input.serverId,
         payload,
         cachedCursor: input.replica.readRange(payload.agentId),
+        subscribedBeforeFetch,
         recoverGap: (agentId, cursor) => sync.recoverGap(agentId, cursor),
         drainQueuedAgentMessage: input.drainQueuedAgentMessage,
       });
@@ -634,6 +637,9 @@ function selectResidentTimelineAgentIds(session: SessionState): Set<string> {
 }
 
 const MAX_HIDDEN_CATCH_UPS = 2;
+// A quick cache read can save the history fetch entirely. Keep slow storage off
+// the network's critical path while still letting it paint during the fetch.
+export const TIMELINE_CACHE_WAIT_MS = 50;
 
 type CatchUpStatus = "running" | "complete" | "error";
 
@@ -709,8 +715,8 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
   const visibilityCatchUpErrors = new Map<string, string>();
   // A user-initiated retry owes a pending state until it settles.
   const manualRetries = new Set<string>();
-  const loadedCache = new Set<string>();
-  const cacheLoads = new Map<string, Promise<void>>();
+  const cacheWaitFinished = new Set<string>();
+  const cacheWaits = new Map<string, Promise<void>>();
   // Chats whose freshness answer is outstanding. No catch-up starts for them until it arrives.
   // An "open" check stays `quiet`, short of "pending", until FRESHNESS_CHECK_QUIET_MS elapses.
   const freshnessChecks = new Map<
@@ -794,11 +800,9 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     freshnessChecks.set(agentId, { reason, quiet: true, timer: null });
   };
 
-  // The delay measures the daemon's answer, so it starts when the question is sent. On a cold
-  // start the cache read that precedes the question can outlast it on its own. Only opening a
-  // chat escalates. A reconnect already shows Reconnecting until the answer. A resume
-  // kept its socket subscribed, so a slow answer is no reason to doubt the chat; a socket that
-  // died quietly is caught by the foreground liveness probe and becomes a reconnect.
+  // Measure the daemon's answer from when the request is sent. Only opening a chat
+  // escalates: reconnect already has its own status, and foreground resume relies
+  // on the liveness probe to detect a socket that died quietly.
   const startFreshnessCheckDelay = (agentId: string) => {
     const check = freshnessChecks.get(agentId);
     if (!check || check.timer || check.reason !== "open") return;
@@ -874,20 +878,23 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     }
   };
 
-  const ensureCacheLoaded = (agentId: string): void => {
-    if (loadedCache.has(agentId) || cacheLoads.has(agentId)) return;
-    const load: Promise<void> = ports
-      .prepare(agentId)
-      .catch((error) => ports.reportError(error))
-      .finally(() => {
-        // A released chat forgot this load; showing it again starts its own.
-        if (cacheLoads.get(agentId) !== load) return;
-        cacheLoads.delete(agentId);
-        loadedCache.add(agentId);
-        const pending = pendingCatchUps.get(agentId);
-        startCatchUp(agentId, { request: pending, supersede: Boolean(pending) });
-      });
-    cacheLoads.set(agentId, load);
+  const startCachePreparation = (agentId: string): void => {
+    if (cacheWaitFinished.has(agentId) || cacheWaits.has(agentId)) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const deadline = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, TIMELINE_CACHE_WAIT_MS);
+    });
+    const preparing = ports.prepare(agentId).catch((error) => ports.reportError(error));
+    const load = Promise.race([preparing, deadline]).finally(() => {
+      clearTimeout(timer);
+      // A released chat starts a new wait when it is shown again.
+      if (cacheWaits.get(agentId) !== load) return;
+      cacheWaits.delete(agentId);
+      cacheWaitFinished.add(agentId);
+      const pending = pendingCatchUps.get(agentId);
+      startCatchUp(agentId, { request: pending, supersede: Boolean(pending) });
+    });
+    cacheWaits.set(agentId, load);
   };
 
   // Existing streams and retries continue; only initial hidden catch-ups wait.
@@ -929,9 +936,9 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       if (request) pendingCatchUps.set(agentId, request);
       return;
     }
-    if (!loadedCache.has(agentId)) {
+    if (!cacheWaitFinished.has(agentId)) {
       if (request) pendingCatchUps.set(agentId, request);
-      ensureCacheLoaded(agentId);
+      startCachePreparation(agentId);
       return;
     }
     const applied = ports.readCursor(agentId);
@@ -1055,8 +1062,8 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     if (membershipIsSettled(requested)) return;
     const canCheck = ports.canCheckFreshness();
     if (canCheck) {
-      // The cursor sent to the daemon must include whatever the cache restores.
-      await Promise.all(requested.map((agentId) => cacheLoads.get(agentId)));
+      // Give the cache a bounded chance to supply a freshness cursor.
+      await Promise.all(requested.map((agentId) => cacheWaits.get(agentId)));
       if (isReconcileSuperseded(generation)) return;
       if (membershipIsSettled(requested)) return;
     }
@@ -1144,7 +1151,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
         visibilityCatchUpErrors.delete(agentId);
         manualRetries.delete(agentId);
         if (connected && ports.canCheckFreshness()) startFreshnessCheck(agentId);
-        ensureCacheLoaded(agentId);
+        startCachePreparation(agentId);
       }
     }
     desired = nextDesired;
@@ -1176,8 +1183,8 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     if (kept.length !== openedAgentIds.length) {
       for (const agentId of openedAgentIds) {
         if (kept.includes(agentId)) continue;
-        loadedCache.delete(agentId);
-        cacheLoads.delete(agentId);
+        cacheWaitFinished.delete(agentId);
+        cacheWaits.delete(agentId);
       }
       openedAgentIds = kept;
     }
@@ -1305,8 +1312,8 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       ports.replaceDemandedAgentIds([]);
       acknowledged = [];
       openedAgentIds = [];
-      loadedCache.clear();
-      cacheLoads.clear();
+      cacheWaitFinished.clear();
+      cacheWaits.clear();
       visibilityCatchUpPending.clear();
       visibilityCatchUpErrors.clear();
       manualRetries.clear();

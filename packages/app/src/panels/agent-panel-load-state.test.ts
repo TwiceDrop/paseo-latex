@@ -3,6 +3,7 @@ import type { AgentScreenMissingState } from "@/hooks/use-agent-screen-state-mac
 import {
   clearHistorySyncErrorAfterSuccessfulSync,
   reconcileMissingAgentStateWithPresentAgent,
+  sameAgentProjectPlacement,
 } from "./agent-panel-load-state";
 
 describe("reconcileMissingAgentStateWithPresentAgent", () => {
@@ -42,5 +43,41 @@ describe("clearHistorySyncErrorAfterSuccessfulSync", () => {
     const state: AgentScreenMissingState = { kind: "resolving" };
 
     expect(clearHistorySyncErrorAfterSuccessfulSync(state)).toBe(state);
+  });
+});
+
+describe("sameAgentProjectPlacement", () => {
+  const placement = {
+    projectKey: "project",
+    projectName: "Paseo",
+    workspaceName: "main",
+    checkout: {
+      cwd: "/repo",
+      isGit: true,
+      currentBranch: "main",
+      remoteUrl: null,
+      worktreeRoot: "/repo",
+      isPaseoOwnedWorktree: false,
+      mainRepoRoot: null,
+    },
+  } as const;
+
+  it("keeps a selection stable across equivalent agent snapshots", () => {
+    expect(
+      sameAgentProjectPlacement(placement, { ...placement, checkout: { ...placement.checkout } }),
+    ).toBe(true);
+  });
+
+  it("reports changes to placement and checkout independently", () => {
+    expect(sameAgentProjectPlacement(placement, null)).toBe(false);
+    expect(sameAgentProjectPlacement(placement, { ...placement, workspaceName: "work" })).toBe(
+      false,
+    );
+    expect(
+      sameAgentProjectPlacement(placement, {
+        ...placement,
+        checkout: { ...placement.checkout, currentBranch: "release" },
+      }),
+    ).toBe(false);
   });
 });

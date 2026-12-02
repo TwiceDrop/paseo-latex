@@ -152,6 +152,7 @@ export interface ProcessTimelineResponseInput {
     hasNewer: boolean;
     hasOlder: boolean;
     mergeWindow?: boolean;
+    gap?: boolean;
   };
   currentTail: StreamItem[];
   currentHead: StreamItem[];
@@ -159,6 +160,7 @@ export interface ProcessTimelineResponseInput {
   isInitializing: boolean;
   hasActiveInitDeferred: boolean;
   initRequestDirection: InitRequestDirection;
+  subscribedBeforeFetch?: boolean;
   sendingClientMessageIds: readonly string[];
 }
 
@@ -309,35 +311,37 @@ function classifySessionTimelineSeq({
 }
 
 function deriveBootstrapTailTimelinePolicy({
-  direction,
-  reset,
-  epoch,
-  endCursor,
+  payload: { direction, reset, epoch, endCursor, gap },
   isInitializing,
   hasActiveInitDeferred,
-}: {
-  direction: TimelineDirection;
-  reset: boolean;
-  epoch: string;
-  endCursor: { seq: number } | null;
-  isInitializing: boolean;
-  hasActiveInitDeferred: boolean;
-}): {
+  subscribedBeforeFetch,
+  currentHead,
+}: ProcessTimelineResponseInput): {
   replace: boolean;
   catchUpCursor: { epoch: string; endSeq: number } | null;
 } {
   if (reset) {
     return { replace: true, catchUpCursor: null };
   }
-
-  const isBootstrapTailInit = direction === "tail" && isInitializing && hasActiveInitDeferred;
-  if (!isBootstrapTailInit) {
+  if (direction !== "tail" || !isInitializing || !hasActiveInitDeferred) {
     return { replace: false, catchUpCursor: null };
   }
 
+  const endSeq = endCursor?.seq ?? 0;
+  // The head may already contain rows past the snapshot. Coalesced rows carry
+  // only their last sequence, so this overlay cannot certify contiguous coverage.
+  const needsCatchUp =
+    (!subscribedBeforeFetch && endCursor !== null) ||
+    gap === true ||
+    currentHead.some(
+      ({ timelineCursor }) =>
+        timelineCursor !== undefined &&
+        (timelineCursor.epoch !== epoch || timelineCursor.seq > endSeq),
+    );
+
   return {
     replace: true,
-    catchUpCursor: endCursor ? { epoch, endSeq: endCursor.seq } : null,
+    catchUpCursor: needsCatchUp ? { epoch, endSeq } : null,
   };
 }
 
@@ -1323,14 +1327,7 @@ export function processTimelineResponse(
   // ------------------------------------------------------------------
   // Derive bootstrap policy (replace vs incremental)
   // ------------------------------------------------------------------
-  const bootstrapPolicy = deriveBootstrapTailTimelinePolicy({
-    direction: payload.direction,
-    reset: payload.reset,
-    epoch: payload.epoch,
-    endCursor: payload.endCursor,
-    isInitializing,
-    hasActiveInitDeferred,
-  });
+  const bootstrapPolicy = deriveBootstrapTailTimelinePolicy(input);
   const replace = bootstrapPolicy.replace;
   const sideEffects: TimelineReducerSideEffect[] = [];
   const resumeTailPolicy = deriveResumeTailPolicy({

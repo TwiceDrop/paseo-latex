@@ -17,7 +17,9 @@ import { useSessionStore } from "@/stores/session-store";
 import { buildAgentDirectoryState } from "@/utils/agent-directory-sync";
 import { agentHistoryQueryKey, allAgentHistoryQueryKey } from "./agent-history-query-key";
 
-const AGENT_HISTORY_PAGE_LIMIT = 200;
+const AGENT_HISTORY_PAGE_LIMIT = 60;
+// Search is ranked and cannot paginate. Keep its existing result budget.
+const AGENT_HISTORY_SEARCH_LIMIT = 200;
 const AGENT_HISTORY_SORT: NonNullable<FetchAgentHistoryOptions["sort"]> = [
   { key: "updated_at", direction: "desc" },
 ];
@@ -87,9 +89,10 @@ export async function fetchAgentHistoryPage(input: {
   const payload = await input.client.fetchAgentHistory({
     ...(input.search ? { search: input.search } : {}),
     sort: AGENT_HISTORY_SORT,
-    page: input.cursor
-      ? { limit: AGENT_HISTORY_PAGE_LIMIT, cursor: input.cursor }
-      : { limit: AGENT_HISTORY_PAGE_LIMIT },
+    page: {
+      limit: input.search ? AGENT_HISTORY_SEARCH_LIMIT : AGENT_HISTORY_PAGE_LIMIT,
+      ...(input.cursor ? { cursor: input.cursor } : {}),
+    },
   });
 
   const { agents } = buildAgentDirectoryState({

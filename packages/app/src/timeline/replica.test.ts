@@ -26,6 +26,7 @@ import {
   type Agent,
 } from "@/stores/session-store";
 import { useCreateFlowStore, type PendingCreateAttempt } from "@/stores/create-flow-store";
+import { createInitDeferred, getInitKey, resolveInitDeferred } from "@/utils/agent-initialization";
 import type { StreamItem } from "@/types/stream";
 import type { AgentStreamReducerEvent } from "./session-stream-reducers";
 import type { ProjectedTimelineForwardFetchPlan } from "./timeline-sync-plan";
@@ -1654,14 +1655,16 @@ describe("a chat that was empty when it went offline", () => {
   function openChat(storage: TimelineReplicaStorage) {
     const fetches: PendingFetch[] = [];
     const errors: unknown[] = [];
+    const requestedDirections: string[] = [];
     const fetch = (request: ProjectedTimelineForwardFetchPlan) =>
       new Promise<{ hasNewer: boolean; endCursor: { epoch: string; seq: number } | null }>(
         (resolve) => {
+          requestedDirections.push(request.direction);
           fetches.push({
             request,
             deliver: (page) => {
               owner.flushStreamAgent(AGENT_ID);
-              owner.applyTimelineResponse(page);
+              owner.applyTimelineResponse(page, true);
               resolve({ hasNewer: page.hasNewer, endCursor: page.endCursor });
             },
           });
@@ -1700,6 +1703,7 @@ describe("a chat that was empty when it went offline", () => {
     owner.replaceVisibleAgentIds("test", [AGENT_ID]);
     return {
       owner,
+      requestedDirections,
       async nextFetch(): Promise<PendingFetch> {
         await expect.poll(() => fetches.length).toBeGreaterThan(0);
         return fetches.shift()!;
@@ -1780,6 +1784,40 @@ describe("a chat that was empty when it went offline", () => {
   function expectCoverageFromTheFirstRow(commits: CachedTimeline[]): void {
     expect(commits.map((commit) => commit.range?.startSeq ?? 1)).toEqual(commits.map(() => 1));
   }
+
+  it("opens with one acknowledged tail and still fills a subsequent sequence gap", async () => {
+    useSessionStore.getState().initializeSession(SERVER_ID, null);
+    const daemon = new DaemonTimeline();
+    daemon.record({ type: "user_message", text: PROMPT });
+    const chat = openChat({
+      readTimeline: async () => undefined,
+      commitTimeline: () => undefined,
+    });
+    const initKey = getInitKey(SERVER_ID, AGENT_ID);
+    try {
+      const opened = await chat.nextFetch();
+      const init = createInitDeferred(initKey, "tail");
+      useSessionStore.getState().setInitializingAgents(SERVER_ID, new Map([[AGENT_ID, true]]));
+      opened.deliver(daemon.page(opened.request));
+      await init.promise;
+      await chat.settle(daemon);
+      expect(chat.requestedDirections).toEqual(["tail"]);
+
+      daemon.record(replyChunk(0));
+      chat.live(daemon.record(replyChunk(1)));
+      const recovery = await chat.nextFetch();
+      expect(recovery.request).toMatchObject({
+        direction: "after",
+        cursor: { epoch: EPOCH, seq: 1 },
+      });
+      recovery.deliver(daemon.page(recovery.request));
+      await chat.settle(daemon);
+      expect(rows()).toEqual(expectedRows(false, 2));
+    } finally {
+      resolveInitDeferred(initKey);
+      chat.owner.dispose();
+    }
+  });
 
   it.each([true, false])(
     "keeps the prompt and the whole reply when live chunks arrive before a page that holds them (reasoning=%s)",

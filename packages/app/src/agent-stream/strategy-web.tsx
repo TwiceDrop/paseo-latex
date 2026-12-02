@@ -679,7 +679,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       // Reveal an already-filled viewport during initial layout before paint;
       // still wait for rAF before auto-fetching older pages on underfilled views.
       isReady:
-        (historyStartReadyRef.current || !isUnderfilled) &&
+        (historyStartReadyRef.current || !isUnderfilled || !hasOlderHistory) &&
         isAuthoritativeHistoryReady &&
         bottomAnchorSettled &&
         !isJumpSettling(),
