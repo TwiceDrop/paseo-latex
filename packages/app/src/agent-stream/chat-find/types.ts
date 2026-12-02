@@ -1,6 +1,7 @@
 import type { ReactNode, RefObject } from "react";
 import type { StreamItem } from "@/types/stream";
 import type { StreamViewportHandle } from "../strategy";
+import type { NotificationRowIds } from "../notification-groups";
 
 export interface MountedMessageIds {
   has(messageId: string): boolean;
@@ -10,6 +11,7 @@ export interface ChatFindProps {
   serverId: string;
   epoch: string | null;
   items: StreamItem[];
+  notificationRowIds: NotificationRowIds;
   viewportRef: RefObject<StreamViewportHandle | null>;
   revealLoadedMessage(messageId: string): boolean;
   visibleMessageIds: MountedMessageIds;

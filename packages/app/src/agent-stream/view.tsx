@@ -67,11 +67,12 @@ import {
   useExpandedToolCallGroups,
 } from "@/tool-calls/expansion-context";
 import {
-  UserMessageExpansionContext,
-  useAgentUserMessageExpansion,
-} from "@/components/user-message/expansion-context";
+  MessageExpansionContext,
+  useAgentMessageExpansion,
+} from "@/agent-stream/message-expansion-context";
 import { ToolCallSheetProvider } from "@/components/tool-call-sheet";
 import { createStreamPresentation } from "./presentation";
+import { getNotificationGroup } from "./notification-groups";
 import { OverviewToolCallGroupView } from "@/tool-calls/detail-level/overview/view";
 import { IndentRail } from "@/components/indent-rail";
 import { TurnSummaryLine } from "./turn-collapse/summary-line";
@@ -387,7 +388,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       new Set(),
     );
     const toolCallExpansion = useAgentToolCallExpansion(agentId);
-    const userMessageExpansion = useAgentUserMessageExpansion(agentId);
+    const messageExpansion = useAgentMessageExpansion(agentId);
     const expandedToolCallGroups = useExpandedToolCallGroups(toolCallExpansion);
     const [expandedTurnHostIds, setExpandedTurnHostIds] = useState<ReadonlySet<string>>(new Set());
 
@@ -935,8 +936,22 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           case "turn_summary":
             return <TurnSummaryLine item={item} onExpandedChange={setTurnExpanded} />;
 
-          case "notification":
-            return <Notification level={item.level} message={item.message} />;
+          case "notification": {
+            const group = getNotificationGroup(item);
+            if (!group) return <Notification level={item.level} message={item.message} />;
+            return (
+              <ChatFindExpansion messageId={item.id}>
+                {(renderFullContent) => (
+                  <Notification
+                    level={item.level}
+                    message={item.message}
+                    group={group}
+                    renderFullContent={renderFullContent}
+                  />
+                )}
+              </ChatFindExpansion>
+            );
+          }
 
           case "todo_list":
             return <TodoListCard items={item.items} activity={item.activity} />;
@@ -1176,6 +1191,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         serverId={resolvedServerId}
         epoch={timelineEpoch}
         items={findItems}
+        notificationRowIds={presentation.notificationRowIds}
         viewportRef={viewportRef}
         revealLoadedMessage={revealLoadedMessage}
         visibleMessageIds={mountedMessageIds}
@@ -1184,7 +1200,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           <AssistantSelectionCopySurface style={stylesheet.container}>
             <MessageOuterSpacingProvider disableOuterSpacing>
               <ToolCallExpansionContext.Provider value={toolCallExpansion}>
-                <UserMessageExpansionContext.Provider value={userMessageExpansion}>
+                <MessageExpansionContext.Provider value={messageExpansion}>
                   {streamRenderStrategy.render({
                     readingRowReplacements: presentation.readingRowReplacements,
                     agentId,
@@ -1212,7 +1228,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                     contentMaxWidth,
                     outlineInset,
                   })}
-                </UserMessageExpansionContext.Provider>
+                </MessageExpansionContext.Provider>
               </ToolCallExpansionContext.Provider>
             </MessageOuterSpacingProvider>
             {outlineInset > 0 && chatOutline.prompts.length >= 2 ? (

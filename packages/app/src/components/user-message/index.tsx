@@ -10,7 +10,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { isNative } from "@/constants/platform";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
-import { useUserMessageExpanded } from "./expansion-context";
+import { useMessageExpanded } from "@/agent-stream/message-expansion-context";
 
 const PREVIEW_HEIGHT = 240;
 // Show more and show less sit under the text they open and close.
@@ -25,7 +25,7 @@ const previewStyle: ViewStyle = {
 /** Caps a long message at the preview height, with a control to read the rest. */
 export function MessagePreview({ itemId, children }: { itemId: string; children: ReactNode }) {
   const { t } = useTranslation();
-  const { expanded, toggle: toggleExpanded } = useUserMessageExpanded(itemId);
+  const { expanded, toggle: toggleExpanded } = useMessageExpanded(itemId);
   const bodyRef = useRef<View>(null);
   const [overflowing, setOverflowing] = useState(false);
   // A hidden panel lays out at zero height, which says nothing about the message.

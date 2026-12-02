@@ -259,6 +259,11 @@ export const ar: TranslationResources = {
     empty: "ابدأ الدردشة مع هذا الوكيل...",
     scrollToBottom: "قم بالتمرير إلى الأسفل",
     historyLoadFailed: "تعذر تحميل سجل الوكيل",
+    repeatedNotification: {
+      expand: "توسيع الإشعار المتكرر ({{total}})",
+      collapse: "طي الإشعار المتكرر ({{total}})",
+      details: "عدد مرات الظهور ({{total}}) · {{time}}",
+    },
     messageCapped: "تم اقتطاع هذه الرسالة ({{bytes}} بايت).",
     permission: {
       rejectedPlan: "خطة مرفوضة",

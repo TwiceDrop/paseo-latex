@@ -275,6 +275,11 @@ export const en = {
     empty: "Start chatting with this agent...",
     scrollToBottom: "Scroll to bottom",
     historyLoadFailed: "Couldn't load agent history",
+    repeatedNotification: {
+      expand: "Expand repeated notification ({{total}} occurrences)",
+      collapse: "Collapse repeated notification ({{total}} occurrences)",
+      details: "Occurrences ({{total}}) · {{time}}",
+    },
     messageCapped: "This message was capped ({{bytes}} bytes).",
     permission: {
       rejectedPlan: "Rejected plan",

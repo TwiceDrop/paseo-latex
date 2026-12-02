@@ -1,12 +1,12 @@
 type Listener = () => void;
 
 /**
- * Which of one agent's long user messages the user expanded past the preview. It lives with the
+ * Which of one agent's timeline messages the user expanded. It lives with the
  * timeline, not the row, so a row that remounts (a virtualized row coming back into view, a row
  * reassigned to another list container) paints the choice the user made. A toggle notifies only
  * that message's subscribers.
  */
-export function createUserMessageExpansion() {
+export function createMessageExpansion() {
   const expanded = new Set<string>();
   const listeners = new Map<string, Set<Listener>>();
   return {
@@ -31,4 +31,4 @@ export function createUserMessageExpansion() {
   };
 }
 
-export type UserMessageExpansion = ReturnType<typeof createUserMessageExpansion>;
+export type MessageExpansion = ReturnType<typeof createMessageExpansion>;

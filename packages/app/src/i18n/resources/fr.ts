@@ -262,6 +262,11 @@ export const fr: TranslationResources = {
     empty: "Commencez à discuter avec cet agent…",
     scrollToBottom: "Faire défiler vers le bas",
     historyLoadFailed: "Impossible de charger l’historique de l’agent",
+    repeatedNotification: {
+      expand: "Développer la notification répétée ({{total}} occurrences)",
+      collapse: "Réduire la notification répétée ({{total}} occurrences)",
+      details: "{{total}} occurrences · {{time}}",
+    },
     messageCapped: "Ce message a été tronqué ({{bytes}} octets).",
     permission: {
       rejectedPlan: "Plan refusé",

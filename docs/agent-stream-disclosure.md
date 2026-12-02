@@ -1,8 +1,8 @@
 # Agent stream disclosures
 
-Expanding or collapsing something in the chat timeline (a turn's summary line, a tool-call group,
-a tool call's inline details, a todo card, a long user message's show more, a plan card) keeps the
-tapped trigger at the same screen y in the first painted frame. No animation.
+Expanding or collapsing something in the chat timeline keeps the tapped trigger at the same
+screen y in the first painted frame. This applies to turn summaries, tool-call groups, inline
+tool details, todo cards, long user messages, plan cards and repeated notifications. No animation.
 
 ## The contract
 
@@ -44,7 +44,8 @@ ends at its end and the trigger moves by the difference.
 The list mounts a row again whenever it opens the chat, brings a web row back into the history
 window, or reassigns a native row's LegendList container. State held in the row resets each time.
 Keep a disclosure's open state in the per-agent store the timeline provides, keyed by item id:
-`ToolCallExpansionContext` for tool calls, `UserMessageExpansionContext` for long user messages.
+`ToolCallExpansionContext` for tool calls and `MessageExpansionContext` for long user messages
+and repeated notifications.
 
 Decide a row's first painted shape in the commit that mounts it. `MessagePreview` measures its body
 in a layout effect, which commits before paint on web and Fabric. `onLayout` lands after the first

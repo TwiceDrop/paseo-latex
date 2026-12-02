@@ -261,6 +261,11 @@ export const es: TranslationResources = {
     empty: "Comience a chatear con este agente...",
     scrollToBottom: "Desplazarse hacia abajo",
     historyLoadFailed: "No se pudo cargar el historial del agente",
+    repeatedNotification: {
+      expand: "Expandir notificación repetida ({{total}} veces)",
+      collapse: "Contraer notificación repetida ({{total}} veces)",
+      details: "Apareció {{total}} veces · {{time}}",
+    },
     messageCapped: "Este mensaje fue truncado ({{bytes}} bytes).",
     permission: {
       rejectedPlan: "Plan rechazado",

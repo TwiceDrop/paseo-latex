@@ -5,14 +5,16 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n as testI18n } from "@/i18n/i18next";
 import { ToolCallDetailsContent } from "@/components/tool-call-details";
-import { ExpandableBadge } from "@/components/message";
+import { ExpandableBadge, Notification } from "@/components/message";
 import { page, userEvent } from "vitest/browser";
 import { PlanCard } from "@/components/plan-card";
 import { MessagePreview } from "@/components/user-message";
-import { createUserMessageExpansion } from "@/components/user-message/expansion";
-import { UserMessageExpansionContext } from "@/components/user-message/expansion-context";
+import { createMessageExpansion } from "@/agent-stream/message-expansion";
+import { MessageExpansionContext } from "@/agent-stream/message-expansion-context";
 import { DisclosureRow } from "./disclosure";
 import type { DisclosureTriggerEdge, StreamViewportHandle } from "./strategy";
+import type { NotificationItem } from "@/types/stream";
+import { findRenderedMatches } from "./chat-find/ranges.web";
 
 // Load translations so the toggles expose their real accessible names.
 void testI18n;
@@ -77,18 +79,113 @@ const view = () => within(container);
 
 const preLine = { whiteSpace: "pre-line" } as const;
 
+const notificationText =
+  "Retry this operation after the connection comes back. Check the agent status first.";
+const firstNotice: NotificationItem = {
+  kind: "notification",
+  sourceType: "notification",
+  id: "notice-1",
+  level: "warning",
+  message: notificationText,
+  timestamp: new Date(0),
+};
+const repeatedNotices = {
+  count: 2,
+  items: [firstNotice, { ...firstNotice, id: "notice-2", timestamp: new Date(60_000) }],
+};
+
+const singleNotice = { count: 1, items: [firstNotice] };
+
+describe("notification cards", () => {
+  it("leaves a single notification selectable and unclamped", () => {
+    act(() =>
+      root.render(<Notification level="warning" message={notificationText} group={singleNotice} />),
+    );
+    expect(view().queryByRole("button")).toBeNull();
+    expect(view().queryByText("×1")).toBeNull();
+    const text = view().getByText(notificationText);
+    expect(getComputedStyle(text).userSelect).toBe("text");
+    expect(getComputedStyle(text).textOverflow).not.toBe("ellipsis");
+  });
+
+  it("shows a compact count and keeps the row anchored during expand and collapse", () => {
+    container.style.width = "320px";
+    const expansion = createMessageExpansion();
+    const expand = () =>
+      view().getByRole("button", { name: "Expand repeated notification (2 occurrences)" });
+    const collapse = () =>
+      view().getByRole("button", { name: "Collapse repeated notification (2 occurrences)" });
+    const notification = (
+      <MessageExpansionContext.Provider value={expansion}>
+        <Notification level="warning" message={notificationText} group={repeatedNotices} />
+      </MessageExpansionContext.Provider>
+    );
+    const holds = mountRow(
+      firstNotice.id,
+      () => expansion.isExpanded(firstNotice.id),
+      notification,
+    );
+    const text = view().getByText(notificationText);
+    expect(view().getByText("×2")).toBeTruthy();
+    expect(getComputedStyle(text).textOverflow).toBe("ellipsis");
+    expect(expand().getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    expect(expand().getAttribute("aria-expanded")).toBe("false");
+
+    act(() => expand().click());
+    expect(collapse().getAttribute("aria-expanded")).toBe("true");
+    expect(getComputedStyle(text).userSelect).toBe("text");
+    expect(getComputedStyle(text).textOverflow).not.toBe("ellipsis");
+    expect(view().getByText(/^Occurrences \(2\) · /)).toBeTruthy();
+
+    act(() => root.render(null));
+    const remountedHolds = mountRow(
+      firstNotice.id,
+      () => expansion.isExpanded(firstNotice.id),
+      notification,
+    );
+    expect(collapse().getAttribute("aria-expanded")).toBe("true");
+    expect(holds).toEqual([{ rowId: firstNotice.id, triggerEdge: "top", appliedBefore: false }]);
+    act(() => collapse().click());
+    expect(expand().getAttribute("aria-expanded")).toBe("false");
+    expect(view().queryByText(/^Occurrences \(2\) · /)).toBeNull();
+    expect(remountedHolds).toEqual([
+      { rowId: firstNotice.id, triggerEdge: "top", appliedBefore: true },
+    ]);
+  });
+
+  it("renders searchable full text while a collapsed group is a Find in Chat match", () => {
+    const expansion = createMessageExpansion();
+    act(() =>
+      root.render(
+        <MessageExpansionContext.Provider value={expansion}>
+          <Notification
+            level="warning"
+            message={notificationText}
+            group={repeatedNotices}
+            renderFullContent
+          />
+        </MessageExpansionContext.Provider>,
+      ),
+    );
+    expect(expansion.isExpanded(firstNotice.id)).toBe(false);
+    expect(getComputedStyle(view().getByText(notificationText)).textOverflow).not.toBe("ellipsis");
+    expect(findRenderedMatches(container, "agent status").map(String)).toEqual(["agent status"]);
+    expect(findRenderedMatches(container, "×2")).toEqual([]);
+  });
+});
+
 describe("timeline disclosures hold their row", () => {
   it("routes user message show more and show less through the row's hold", () => {
     const longText = Array.from({ length: 60 }, (_, line) => `Line ${line + 1}`).join("\n");
-    const expansion = createUserMessageExpansion();
+    const expansion = createMessageExpansion();
     const holds = mountRow(
       "message-1",
       () => view().queryByRole("button", { name: "Show less" }) !== null,
-      <UserMessageExpansionContext.Provider value={expansion}>
+      <MessageExpansionContext.Provider value={expansion}>
         <MessagePreview itemId="message-1">
           <span style={preLine}>{longText}</span>
         </MessagePreview>
-      </UserMessageExpansionContext.Provider>,
+      </MessageExpansionContext.Provider>,
     );
 
     act(() => view().getByRole("button", { name: "Show more" }).click());

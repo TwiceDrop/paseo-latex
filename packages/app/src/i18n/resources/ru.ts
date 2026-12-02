@@ -261,6 +261,11 @@ export const ru: TranslationResources = {
     empty: "Начните общаться с этим агентом...",
     scrollToBottom: "Прокрутить вниз",
     historyLoadFailed: "Не удалось загрузить историю агента",
+    repeatedNotification: {
+      expand: "Развернуть повторяющееся уведомление ({{total}})",
+      collapse: "Свернуть повторяющееся уведомление ({{total}})",
+      details: "Число появлений ({{total}}) · {{time}}",
+    },
     messageCapped: "Это сообщение было обрезано ({{bytes}} байт).",
     permission: {
       rejectedPlan: "Отклонённый план",

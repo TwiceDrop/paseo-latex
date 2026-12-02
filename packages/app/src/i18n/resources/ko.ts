@@ -259,6 +259,11 @@ export const ko: TranslationResources = {
     empty: "이 에이전트와 대화를 시작하세요...",
     scrollToBottom: "맨 아래로 스크롤",
     historyLoadFailed: "에이전트 기록을 로드할 수 없습니다.",
+    repeatedNotification: {
+      expand: "반복 알림 펼치기 ({{total}}회)",
+      collapse: "반복 알림 접기 ({{total}}회)",
+      details: "총 {{total}}회 표시 · {{time}}",
+    },
     messageCapped: "이 메시지는 길이 제한으로 잘렸습니다({{bytes}}바이트).",
     permission: {
       rejectedPlan: "거부된 계획",

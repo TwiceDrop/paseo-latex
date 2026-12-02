@@ -4,8 +4,8 @@ import { within } from "@testing-library/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n as testI18n } from "@/i18n/i18next";
 import { MessagePreview } from "./index";
-import { createUserMessageExpansion, type UserMessageExpansion } from "./expansion";
-import { UserMessageExpansionContext } from "./expansion-context";
+import { createMessageExpansion, type MessageExpansion } from "@/agent-stream/message-expansion";
+import { MessageExpansionContext } from "@/agent-stream/message-expansion-context";
 
 // Load translations so the toggle exposes its real accessible name.
 void testI18n;
@@ -32,14 +32,14 @@ const longText = Array.from({ length: 60 }, (_, line) => `Line ${line + 1}`).joi
 const preLine = { whiteSpace: "pre-line" } as const;
 const view = () => within(container);
 
-function renderMessage(expansion: UserMessageExpansion) {
+function renderMessage(expansion: MessageExpansion) {
   act(() =>
     root.render(
-      <UserMessageExpansionContext.Provider value={expansion}>
+      <MessageExpansionContext.Provider value={expansion}>
         <MessagePreview itemId="message-1">
           <span style={preLine}>{longText}</span>
         </MessagePreview>
-      </UserMessageExpansionContext.Provider>,
+      </MessageExpansionContext.Provider>,
     ),
   );
 }
@@ -54,7 +54,7 @@ async function waitForLayout() {
 
 describe("long user message preview", () => {
   it("commits the control with the mount, so the first frame is the settled one", async () => {
-    renderMessage(createUserMessageExpansion());
+    renderMessage(createMessageExpansion());
 
     // Nothing has painted yet: whatever is in the DOM now is the first frame.
     expect(view().getByRole("button", { name: "Show more" })).toBeTruthy();
@@ -66,7 +66,7 @@ describe("long user message preview", () => {
   });
 
   it("paints the user's expanded choice when the row remounts", async () => {
-    const expansion = createUserMessageExpansion();
+    const expansion = createMessageExpansion();
     renderMessage(expansion);
     act(() => view().getByRole("button", { name: "Show more" }).click());
     await waitForLayout();

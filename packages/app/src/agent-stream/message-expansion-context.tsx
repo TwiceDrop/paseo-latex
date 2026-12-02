@@ -1,24 +1,24 @@
 import { createContext, useCallback, useContext, useState, useSyncExternalStore } from "react";
-import { createUserMessageExpansion, type UserMessageExpansion } from "./expansion";
+import { createMessageExpansion, type MessageExpansion } from "./message-expansion";
 
-export const UserMessageExpansionContext = createContext<UserMessageExpansion | null>(null);
+export const MessageExpansionContext = createContext<MessageExpansion | null>(null);
 
 /** One store per viewed agent; switching agents starts with every message collapsed. */
-export function useAgentUserMessageExpansion(agentId: string): UserMessageExpansion {
+export function useAgentMessageExpansion(agentId: string): MessageExpansion {
   const [owner, setOwner] = useState(() => ({
     agentId,
-    expansion: createUserMessageExpansion(),
+    expansion: createMessageExpansion(),
   }));
   if (owner.agentId === agentId) return owner.expansion;
-  const next = { agentId, expansion: createUserMessageExpansion() };
+  const next = { agentId, expansion: createMessageExpansion() };
   setOwner(next);
   return next.expansion;
 }
 
 /** Subscribes one message to its own expanded state. */
-export function useUserMessageExpanded(itemId: string) {
-  const expansion = useContext(UserMessageExpansionContext);
-  if (!expansion) throw new Error("MessagePreview requires a UserMessageExpansionContext");
+export function useMessageExpanded(itemId: string) {
+  const expansion = useContext(MessageExpansionContext);
+  if (!expansion) throw new Error("Timeline message disclosures require a MessageExpansionContext");
   const subscribe = useCallback(
     (listener: () => void) => expansion.subscribe(itemId, listener),
     [expansion, itemId],

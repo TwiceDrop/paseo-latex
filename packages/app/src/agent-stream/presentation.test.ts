@@ -6,6 +6,7 @@ import {
   applyStreamEvent,
   getStreamItemMessageId,
   hydrateStreamState,
+  type NotificationItem,
   type StreamItem,
   type ToolCallItem,
   type UserMessageItem,
@@ -134,6 +135,109 @@ function assistant(text: string, messageId = "message-1"): AgentStreamEventPaylo
 function rows(result: { tail: StreamItem[]; head: StreamItem[] }): StreamItem[] {
   return [...result.tail, ...result.head];
 }
+
+function notification(
+  seq: number,
+  level: NotificationItem["level"],
+  message: string,
+): NotificationItem {
+  return {
+    kind: "notification",
+    sourceType: "notification",
+    id: `notice-${seq}`,
+    level,
+    message,
+    timestamp: new Date(seq * 1000),
+    timelineCursor: { epoch: "epoch", seq },
+  };
+}
+
+describe("repeated notification presentation", () => {
+  it.each(["warning", "info", "error"] as const)(
+    "folds consecutive %s rows using trimmed text and keeps their original items",
+    (level) => {
+      const first = notification(1, level, "Retry later");
+      const repeated = [
+        first,
+        notification(2, level, "  Retry later\n"),
+        notification(3, level, "Retry later"),
+      ];
+      const present = createStreamPresentation();
+      const input = { ...presentationOptions, tail: repeated, head: [], transform: undefined };
+      const result = present(input);
+      expect(result.tail.map((item) => item.id)).toEqual([first.id]);
+      expect(result.tail[0]?.timelineCursor).toBe(first.timelineCursor);
+      const group = result.notificationGroupsByHostId.get(first.id);
+      expect(group?.count).toBe(3);
+      repeated.forEach((item, index) => {
+        expect(group?.items[index]).toBe(item);
+        expect(result.readingRowReplacements.get(item.id)).toBe(index ? first.id : undefined);
+      });
+      expect(present({ ...input, head: [] }).tail).toBe(result.tail);
+    },
+  );
+
+  it("keeps different levels or messages and separated repeats in their own rows", () => {
+    const tail: StreamItem[] = [
+      notification(1, "warning", "Retry later"),
+      toolCall("separator", "Bash"),
+      notification(3, "warning", "Retry later"),
+      notification(4, "error", "Retry later"),
+      notification(5, "error", "Check connection"),
+      notification(6, "error", "Check connection"),
+    ];
+    const result = createStreamPresentation()({
+      ...presentationOptions,
+      tail,
+      head: [],
+      transform: undefined,
+    });
+    expect(result.tail.map((item) => item.id)).toEqual([
+      "notice-1",
+      "tool-separator",
+      "notice-3",
+      "notice-4",
+      "notice-5",
+    ]);
+    expect(result.notificationGroupsByHostId.get("notice-3")).toBeUndefined();
+    expect(result.readingRowReplacements.get("notice-3")).toBeUndefined();
+    expect(result.readingRowReplacements.get("notice-6")).toBe("notice-5");
+  });
+
+  it("extends the retained host across the live boundary and completion without another row", () => {
+    const first = notification(1, "warning", "Retry later");
+    const second = notification(2, "warning", "Retry later");
+    const third = notification(3, "warning", "Retry later");
+    const present = createStreamPresentation();
+    const input = { ...presentationOptions, tail: [first, second], head: [], transform: undefined };
+    const initial = present(input);
+    const live = present({ ...input, head: [third] });
+    expect(live.head).toEqual([]);
+    expect(live.tail[0]?.id).toBe(initial.tail[0]?.id);
+    expect(live.tail[0]).not.toBe(initial.tail[0]);
+    expect(live.notificationGroupsByHostId.get(first.id)?.items).toEqual([first, second, third]);
+    expect(live.readingRowReplacements.get(second.id)).toBe(first.id);
+    expect(live.readingRowReplacements.get(third.id)).toBe(first.id);
+    expect(present({ ...input, head: [third] }).tail).toBe(live.tail);
+
+    const complete = present({ ...input, tail: [first, second, third], isTurnActive: false });
+    expect(complete.tail.map((item) => item.id)).toEqual([first.id]);
+    expect(complete.notificationGroupsByHostId.get(first.id)?.count).toBe(3);
+  });
+
+  it("maps a previous host onto the earlier notification after loading the preceding page", () => {
+    const first = notification(1, "info", "Rate limited");
+    const second = notification(2, "info", "Rate limited");
+    const third = notification(3, "info", "Rate limited");
+    const present = createStreamPresentation();
+    const input = { ...presentationOptions, tail: [second, third], head: [], transform: undefined };
+    expect(present(input).tail[0]?.id).toBe(second.id);
+    const older = present({ ...input, tail: [first, second, third] });
+    expect(older.tail[0]?.id).toBe(first.id);
+    expect(older.readingRowReplacements.get(second.id)).toBe(first.id);
+    expect(older.readingRowReplacements.get(third.id)).toBe(first.id);
+  });
+});
 
 describe("whole-message Markdown presentation", () => {
   it("keeps paragraphs, fences and quotes in one progressively updated row", () => {

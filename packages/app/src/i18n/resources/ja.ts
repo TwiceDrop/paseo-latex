@@ -261,6 +261,11 @@ export const ja: TranslationResources = {
     empty: "このエージェントとチャットを始めましょう...",
     scrollToBottom: "下にスクロール",
     historyLoadFailed: "エージェントの履歴を読み込めませんでした",
+    repeatedNotification: {
+      expand: "繰り返し通知を展開（{{total}} 回）",
+      collapse: "繰り返し通知を折りたたむ（{{total}} 回）",
+      details: "{{total}} 回表示 · {{time}}",
+    },
     messageCapped: "このメッセージは上限で切り詰められました（{{bytes}}バイト）。",
     permission: {
       rejectedPlan: "却下されたプラン",

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { hydrateStreamState, type StreamItem } from "@/types/stream";
+import { hydrateStreamState, type NotificationItem, type StreamItem } from "@/types/stream";
+import { createStreamPresentation } from "../presentation";
 import { ChatFindModel, type ChatFindOperations } from "./model";
 
 function response(locations: Array<{ seq: number; role: "user" | "assistant"; count?: number }>) {
@@ -21,6 +22,60 @@ function message(seq: number, text = "target"): StreamItem {
     timelineCursor: { epoch: "epoch", seq },
   };
 }
+
+it("finds a loaded repeated notification once between host search hits", async () => {
+  const notice: NotificationItem = {
+    kind: "notification",
+    sourceType: "notification",
+    id: "notice-2",
+    message: "Retry after\nconnection [closed]",
+    level: "warning",
+    timestamp: new Date(0),
+    timelineCursor: { epoch: "epoch", seq: 2 },
+  };
+  const repeated = { ...notice, id: "notice-3", timelineCursor: { epoch: "epoch", seq: 3 } };
+  const items = [message(1), notice, repeated, message(4)];
+  const presentation = createStreamPresentation()({
+    tail: items,
+    head: [],
+    display: "full",
+    expandedTurnHostIds: new Set(),
+    isTurnActive: false,
+    transform: undefined,
+  });
+  const revealed: string[] = [];
+  const model = new ChatFindModel({
+    async search() {
+      return response([
+        { seq: 1, role: "assistant" },
+        { seq: 4, role: "assistant" },
+      ]);
+    },
+    async load() {
+      throw new Error("Already loaded");
+    },
+    async reveal(id) {
+      revealed.push(id);
+      return { count: 1, occurrence: 0 };
+    },
+    clear() {},
+  });
+  try {
+    model.updateHistory("epoch", items, presentation.notificationRowIds);
+    model.open();
+    model.setQuery("after connection [closed]");
+    await expect.poll(() => model.getSnapshot().phase).toBe("ready");
+    expect(model.getSnapshot()).toMatchObject({ count: 3, occurrence: 0, selectedItemId: "row-1" });
+    model.next();
+    await expect.poll(() => model.getSnapshot().selectedItemId).toBe(notice.id);
+    expect(model.getSnapshot()).toMatchObject({ count: 3, occurrence: 1 });
+    model.next();
+    await expect.poll(() => model.getSnapshot().selectedItemId).toBe("row-4");
+    expect(revealed).toEqual(["row-1", notice.id, "row-4"]);
+  } finally {
+    model.close();
+  }
+});
 
 it("loads an older location and searches a response merged across suppressed tasks once", async () => {
   const source = [

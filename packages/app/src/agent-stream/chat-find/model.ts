@@ -1,5 +1,7 @@
 import type { AgentTimelineSearchPayload } from "@getpaseo/client/internal/daemon-client";
 import type { StreamItem } from "@/types/stream";
+import type { NotificationRowIds } from "../notification-groups";
+import { findPattern } from "./pattern";
 
 /**
  * A message the host says contains the query. `count` is the host's estimate of its
@@ -7,9 +9,17 @@ import type { StreamItem } from "@/types/stream";
  * position the widget shows is exact for every message that has been on screen. The
  * wire field is optional; the search boundary fills it in, so the interior trusts it.
  */
-type Location = Omit<AgentTimelineSearchPayload["locations"][number], "count"> & {
+type HostLocation = Omit<AgentTimelineSearchPayload["locations"][number], "count"> & {
   count: number;
 };
+interface NotificationLocation {
+  role: "notification";
+  itemId: string;
+  seq: number;
+  hasCursor: boolean;
+  count: number;
+}
+type Location = HostLocation | NotificationLocation;
 interface Target {
   id: string;
   seq: number;
@@ -74,6 +84,7 @@ export class ChatFindModel {
   private listeners = new Set<() => void>();
   private historyListeners = new Set<() => void>();
   private items: StreamItem[] = [];
+  private notificationRowIds: NotificationRowIds | undefined;
   private epoch: string | null = null;
   private resultEpoch: string | null = null;
   private locations: Location[] = [];
@@ -163,12 +174,17 @@ export class ChatFindModel {
         );
         cursor = result.nextCursor ?? undefined;
       } while (cursor !== undefined);
+      this.addLoadedNotifications();
       await this.navigate(0, 1, signal);
     } catch (error) {
       this.fail(error, signal);
     }
   }
-  updateHistory(epoch: string | null, items: StreamItem[]) {
+  updateHistory(
+    epoch: string | null,
+    items: StreamItem[],
+    notificationRowIds?: NotificationRowIds,
+  ) {
     if (
       this.resultEpoch !== null &&
       epoch !== null &&
@@ -179,9 +195,50 @@ export class ChatFindModel {
     }
     this.epoch = epoch;
     this.items = items;
+    this.notificationRowIds = notificationRowIds;
     this.historyListeners.forEach((listener) => listener());
   }
+  private displayedNotificationId(id: string): string | undefined {
+    return this.notificationRowIds ? this.notificationRowIds.get(id) : id;
+  }
+  private addLoadedNotifications() {
+    // Host search covers prompts and responses. Include the locally loaded notice
+    // rows as displayed, counting a repeated notification once per group.
+    const pattern = findPattern(this.state.query);
+    let seq = 0;
+    const locations: NotificationLocation[] = [];
+    for (const item of this.items) {
+      const cursor = item.timelineCursor;
+      if (cursor && cursor.epoch !== this.resultEpoch) continue;
+      if (cursor) seq = cursor.seq;
+      if (item.kind !== "notification" || this.displayedNotificationId(item.id) !== item.id)
+        continue;
+      const count = [...item.message.matchAll(pattern)].length;
+      if (count > 0) {
+        locations.push({ role: "notification", itemId: item.id, seq, hasCursor: !!cursor, count });
+      }
+    }
+    if (locations.length) {
+      this.locations.push(...locations);
+      this.locations.sort((a, b) => a.seq - b.seq);
+    }
+  }
   private target(location: Location, exact: boolean): Target | null {
+    if (location.role === "notification") {
+      const notice =
+        this.items.find((item) => item.id === location.itemId) ??
+        (location.hasCursor
+          ? this.items.find(
+              (item) =>
+                item.kind === "notification" &&
+                item.timelineCursor?.epoch === this.resultEpoch &&
+                item.timelineCursor?.seq === location.seq,
+            )
+          : undefined);
+      if (!notice) return null;
+      const id = this.displayedNotificationId(notice.id);
+      return id ? { id, seq: location.seq, before: location.seq } : null;
+    }
     let before = 0;
     for (const item of this.items) {
       if (item.timelineCursor?.epoch !== this.resultEpoch) continue;
@@ -228,36 +285,41 @@ export class ChatFindModel {
       const location = this.locations[index]!;
       const cached = this.resolved.get(location);
       const stillLoaded =
+        location.role !== "notification" &&
         cached &&
         this.items.some((item) => item.id === cached.id && item.timelineCursor?.seq === cached.seq);
       let target = stillLoaded ? cached : this.target(location, true);
-      if (!target) {
+      if (!target && (location.role !== "notification" || location.hasCursor)) {
         await tagged("connection", this.operations.load(epoch, location.seq));
         if (signal.aborted) return;
         target = await this.waitForTarget(location, signal);
       }
       if (signal.aborted) return;
-      this.resolved.set(location, target);
-      // Multiple source hits may belong to the same displayed message. Resolve that
-      // here, using loaded client rows, without changing the timeline's data model.
-      this.locations = this.locations.filter(
-        (candidate) =>
-          candidate === location ||
-          candidate.role !== location.role ||
-          candidate.seq <= target.before ||
-          candidate.seq > target.seq,
-      );
-      index = this.locations.indexOf(location);
-      this.publish({ selectedItemId: target.id });
-      const result = await tagged(
-        "reveal",
-        this.operations.reveal(target.id, this.state.query, direction === 1 ? 0 : -1, signal),
-      );
-      if (signal.aborted) return;
-      if (result.count) {
-        this.current = index;
-        this.publish({ phase: "ready", ...this.position(location, result) });
-        return;
+      if (target) {
+        if (location.role !== "notification") {
+          this.resolved.set(location, target);
+          // Multiple source hits may belong to the same displayed message.
+          const { before, seq } = target;
+          this.locations = this.locations.filter(
+            (candidate) =>
+              candidate === location ||
+              candidate.role !== location.role ||
+              candidate.seq <= before ||
+              candidate.seq > seq,
+          );
+          index = this.locations.indexOf(location);
+        }
+        this.publish({ selectedItemId: target.id });
+        const result = await tagged(
+          "reveal",
+          this.operations.reveal(target.id, this.state.query, direction === 1 ? 0 : -1, signal),
+        );
+        if (signal.aborted) return;
+        if (result.count) {
+          this.current = index;
+          this.publish({ phase: "ready", ...this.position(location, result) });
+          return;
+        }
       }
       this.locations.splice(index, 1);
       if (direction === -1) index--;
@@ -282,11 +344,16 @@ export class ChatFindModel {
     const signal = this.abort.signal;
     try {
       const occurrence = this.inMessage.occurrence + direction;
-      if (occurrence >= 0 && occurrence < this.inMessage.count && this.state.selectedItemId) {
-        this.publish({ phase: "loading" });
+      const location = this.locations[this.current];
+      const selectedItemId =
+        location?.role === "notification"
+          ? this.target(location, true)?.id
+          : this.state.selectedItemId;
+      if (occurrence >= 0 && occurrence < this.inMessage.count && selectedItemId) {
+        this.publish({ phase: "loading", selectedItemId });
         const result = await tagged(
           "reveal",
-          this.operations.reveal(this.state.selectedItemId, this.state.query, occurrence, signal),
+          this.operations.reveal(selectedItemId, this.state.query, occurrence, signal),
         );
         if (signal.aborted) return;
         if (result.count) {

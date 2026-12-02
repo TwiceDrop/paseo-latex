@@ -277,6 +277,11 @@ export const zhCN: TranslationResources = {
     empty: "开始和这个 Agent 对话...",
     scrollToBottom: "滚动到底部",
     historyLoadFailed: "无法加载智能体历史记录",
+    repeatedNotification: {
+      expand: "展开重复通知（共 {{total}} 次）",
+      collapse: "收起重复通知（共 {{total}} 次）",
+      details: "共出现 {{total}} 次 · {{time}}",
+    },
     messageCapped: "此消息已被截断（{{bytes}} 字节）。",
     permission: {
       rejectedPlan: "已拒绝的计划",

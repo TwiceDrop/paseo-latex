@@ -1,5 +1,7 @@
 import { UserMessageAttachments } from "./user-message/attachments";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
+import { useMessageExpanded } from "@/agent-stream/message-expansion-context";
+import type { NotificationGroup } from "@/agent-stream/notification-groups";
 import { MessagePreview, MessageSender } from "@/components/user-message";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { AssistantForkMenu, type AssistantForkTarget } from "@/components/assistant-fork-menu";
@@ -41,6 +43,7 @@ import MaskedView from "@react-native-masked-view/masked-view";
 import {
   Check,
   CheckSquare,
+  ChevronDown,
   ChevronRight,
   CircleDot,
   Copy,
@@ -144,6 +147,7 @@ const ThemedChevronRightIcon = withUnistyles(ChevronRight);
 const ThemedNotificationInfo = withUnistyles(Info);
 const ThemedNotificationWarning = withUnistyles(TriangleAlertIcon);
 const ThemedNotificationError = withUnistyles(XCircle);
+const ThemedNotificationChevronDown = withUnistyles(ChevronDown);
 
 const foregroundColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
 const foregroundMutedColorMapping = (theme: Theme) => ({
@@ -1263,6 +1267,8 @@ interface NotificationProps {
   level: "info" | "warning" | "error";
   message: string;
   disableOuterSpacing?: boolean;
+  group?: NotificationGroup;
+  renderFullContent?: boolean;
 }
 
 const notificationStylesheet = StyleSheet.create((theme) => ({
@@ -1304,12 +1310,117 @@ const notificationStylesheet = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
     lineHeight: 20,
   },
+  groupContent: {
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[1],
+  },
+  groupText: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 12,
+  },
+  groupIcon: {
+    marginTop: 12,
+  },
+  groupButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    minWidth: 44,
+    minHeight: 44,
+    gap: theme.spacing[1],
+    flexShrink: 0,
+  },
+  groupCount: {
+    backgroundColor: theme.colors.surface1,
+    color: theme.colors.foreground,
+    borderRadius: theme.borderRadius.sm,
+    paddingHorizontal: theme.spacing[1],
+    fontSize: theme.fontSize.sm,
+    fontVariant: ["tabular-nums"],
+  },
+  groupDetails: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+    marginTop: theme.spacing[1],
+  },
+  expandedGroupChevron: {
+    transform: [{ rotate: "180deg" }],
+  },
 }));
+
+function RepeatedNotification({
+  group,
+  message,
+  children,
+  renderFullContent,
+}: {
+  group: NotificationGroup;
+  message: string;
+  children: ReactNode;
+  renderFullContent: boolean;
+}) {
+  const { t } = useTranslation();
+  const { expanded, toggle } = useMessageExpanded(group.items[0]!.id);
+  const hold = useDisclosureHold();
+  const toggleExpanded = useCallback(() => hold(toggle), [hold, toggle]);
+  const accessibilityState = useMemo(() => ({ expanded }), [expanded]);
+  const webAccessibility = useMemo(
+    () => (isWeb ? ({ "aria-expanded": expanded } as const) : null),
+    [expanded],
+  );
+  const full = expanded || renderFullContent;
+  let details: string | null = null;
+  if (expanded) {
+    const first = formatMessageTimestamp(group.items[0]!.timestamp);
+    const last = formatMessageTimestamp(group.items.at(-1)!.timestamp);
+    details = t("agentStream.repeatedNotification.details", {
+      total: group.count,
+      time: first === last ? first : `${first} – ${last}`,
+    });
+  }
+  return (
+    <View style={[notificationStylesheet.groupContent, notificationStylesheet.row]}>
+      <View style={notificationStylesheet.groupIcon}>{children}</View>
+      <View style={notificationStylesheet.groupText}>
+        <Text
+          dataSet={MESSAGE_TEXT_DATASET}
+          style={notificationStylesheet.messageText}
+          numberOfLines={full ? undefined : 1}
+          selectable={full}
+        >
+          {full ? message : message.trim()}
+        </Text>
+        {details ? <Text style={notificationStylesheet.groupDetails}>{details}</Text> : null}
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={t(
+          expanded
+            ? "agentStream.repeatedNotification.collapse"
+            : "agentStream.repeatedNotification.expand",
+          { total: group.count },
+        )}
+        accessibilityState={accessibilityState}
+        {...webAccessibility}
+        onPress={toggleExpanded}
+        style={notificationStylesheet.groupButton}
+      >
+        <Text style={notificationStylesheet.groupCount}>×{group.count}</Text>
+        <View style={expanded && notificationStylesheet.expandedGroupChevron}>
+          <ThemedNotificationChevronDown size={14} uniProps={foregroundMutedColorMapping} />
+        </View>
+      </Pressable>
+    </View>
+  );
+}
 
 export const Notification = memo(function Notification({
   level,
   message,
   disableOuterSpacing,
+  group,
+  renderFullContent = false,
 }: NotificationProps) {
   const resolvedDisableOuterSpacing = useDisableOuterSpacing(disableOuterSpacing);
 
@@ -1342,20 +1453,33 @@ export const Notification = memo(function Notification({
     ],
     [resolvedDisableOuterSpacing, config.bg],
   );
+  const icon = (
+    <View style={notificationStylesheet.iconContainer}>
+      <IconComponent size={16} uniProps={config.iconColorMapping} />
+    </View>
+  );
   return (
     <View style={containerStyle}>
-      <View style={notificationStylesheet.content}>
-        <View style={notificationStylesheet.row}>
-          <View style={notificationStylesheet.iconContainer}>
-            <IconComponent size={16} uniProps={config.iconColorMapping} />
-          </View>
-          <View style={notificationStylesheet.textContainer}>
-            <Text style={notificationStylesheet.messageText} selectable>
-              {message}
-            </Text>
+      {group && group.count > 1 ? (
+        <RepeatedNotification group={group} message={message} renderFullContent={renderFullContent}>
+          {icon}
+        </RepeatedNotification>
+      ) : (
+        <View style={notificationStylesheet.content}>
+          <View style={notificationStylesheet.row}>
+            {icon}
+            <View style={notificationStylesheet.textContainer}>
+              <Text
+                dataSet={MESSAGE_TEXT_DATASET}
+                style={notificationStylesheet.messageText}
+                selectable
+              >
+                {message}
+              </Text>
+            </View>
           </View>
         </View>
-      </View>
+      )}
     </View>
   );
 });

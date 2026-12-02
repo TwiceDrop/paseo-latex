@@ -19,6 +19,11 @@ import {
 } from "@/types/stream";
 import { collapseTurns, type TurnCollapse } from "./turn-collapse/model";
 import type { ReadingRowReplacements } from "./reading-anchor";
+import {
+  createNotificationProjection,
+  type NotificationGroup,
+  type NotificationRowIds,
+} from "./notification-groups";
 
 interface PresentationInput {
   tail: StreamItem[];
@@ -35,6 +40,9 @@ interface PresentationInput {
 export interface StreamPresentation extends ToolCallDetailProjection {
   turns: Omit<TurnCollapse, "tail">;
   readingRowReplacements: ReadingRowReplacements;
+  notificationGroupsByHostId: Pick<ReadonlyMap<string, NotificationGroup>, "get">;
+  /** Maps each displayed notification or group member to the row that renders it. */
+  notificationRowIds: NotificationRowIds;
 }
 
 function groupedRowHosts(
@@ -64,6 +72,8 @@ const NO_COLLAPSED_TURNS: StreamPresentation["turns"] = collapseTurns({
 export function createStreamPresentation() {
   const userMessageCache = new WeakMap<UserMessageItem, UserMessageItem>();
   const legacyNotificationCache = new WeakMap<AgentToolCallItem, AgentToolCallItem>();
+  const projectHistoryNotifications = createNotificationProjection();
+  const projectLiveNotifications = createNotificationProjection();
 
   function presentUserMessage(item: UserMessageItem): UserMessageItem {
     const cached = userMessageCache.get(item);
@@ -95,7 +105,7 @@ export function createStreamPresentation() {
 
   let historySource: StreamItem[] | undefined;
   let historyTransform: TimelineItemTransform | undefined;
-  let historyRows: StreamItem[] = [];
+  let historyNotifications = projectHistoryNotifications([]);
   let preparedTail: StreamItem[] | undefined;
   let preparedAutoExpandReasoning: boolean | undefined;
   let preparedLevel: ToolCallDetailLevel | undefined;
@@ -105,6 +115,7 @@ export function createStreamPresentation() {
   let collapsedIsLatestTurnOpen = false;
   let collapsedExpandedHostIds: ReadonlySet<string> | undefined;
   let collapsed: TurnCollapse | undefined;
+  let boundaryTail: { source: StreamItem[]; last: StreamItem; rows: StreamItem[] } | undefined;
 
   function presentRows(item: StreamItem): StreamItem[] {
     if (isAgentToolCallItem(item)) {
@@ -130,14 +141,15 @@ export function createStreamPresentation() {
   function collapse(
     projection: ToolCallDetailProjection,
     input: PresentationInput,
-  ): Omit<StreamPresentation, "readingRowReplacements"> {
+    firstLiveRow: StreamItem | null,
+  ): ToolCallDetailProjection & Pick<StreamPresentation, "turns"> {
     if (input.display !== "collapseTurns") {
       return { ...projection, turns: NO_COLLAPSED_TURNS };
     }
     // Live text updates reach the head only, so the folded history is reused until the
     // retained rows, the latest turn's liveness, or the reader's expanded turns change.
     const last = projection.tail.at(-1) ?? null;
-    const first = projection.head[0] ?? null;
+    const first = firstLiveRow ?? projection.head[0] ?? null;
     const activeTurnIsAnother = Boolean(
       input.activeTurnId && last?.turnId && input.activeTurnId !== last.turnId,
     );
@@ -185,8 +197,8 @@ export function createStreamPresentation() {
     const level: ToolCallDetailLevel = input.display === "full" ? "detailed" : "overview";
     // Retained history is not reprojected or regrouped on each live text update.
     if (historySource !== input.tail || historyTransform !== input.transform) {
-      historyRows = projectPluginTimelineItems(input.tail, input.transform).flatMap<StreamItem>(
-        (item) => presentRows(item),
+      historyNotifications = projectHistoryNotifications(
+        projectPluginTimelineItems(input.tail, input.transform).flatMap(presentRows),
       );
       historySource = input.tail;
       historyTransform = input.transform;
@@ -196,6 +208,9 @@ export function createStreamPresentation() {
       const blocks = presentRows(item);
       head.push(...blocks);
     }
+    const retainedNotifications = historyNotifications;
+    const historyRows = retainedNotifications.rows;
+    const liveNotifications = projectLiveNotifications(head, historyRows.at(-1));
     if (
       preparedTail !== historyRows ||
       preparedLevel !== level ||
@@ -212,11 +227,25 @@ export function createStreamPresentation() {
     const projection = projectToolCallDetailLevel({
       level,
       tail: historyRows,
-      head,
+      head: liveNotifications.rows,
       preparedHistory,
       isTurnActive: input.isTurnActive,
     });
-    const result = collapse(projection, input);
+    const updatedLast = liveNotifications.updatedPrecedingRow;
+    const result = collapse(projection, input, updatedLast ? (head[0] ?? null) : null);
+    let tail = result.tail;
+    if (updatedLast && tail.at(-1)?.id === updatedLast.id) {
+      if (boundaryTail?.source !== tail || boundaryTail.last !== updatedLast) {
+        boundaryTail = {
+          source: tail,
+          last: updatedLast,
+          rows: [...tail.slice(0, -1), updatedLast],
+        };
+      }
+      tail = boundaryTail.rows;
+    } else {
+      boundaryTail = undefined;
+    }
     // Only the trailing retained group can absorb head rows. Reuse the retained
     // index across streaming updates rather than walking the full history again.
     const last = projection.tail.at(-1);
@@ -225,10 +254,23 @@ export function createStreamPresentation() {
       projection.groupsByHostId,
     );
     const retainedGroupHosts = historyGroupHosts;
+    const notificationRowIds = {
+      get: (id: string) => liveNotifications.rowIds.get(id) ?? retainedNotifications.rowIds.get(id),
+    };
     return {
       ...result,
+      tail,
+      notificationGroupsByHostId: {
+        get: (id) =>
+          liveNotifications.groupsByHostId.get(id) ?? retainedNotifications.groupsByHostId.get(id),
+      },
+      notificationRowIds,
       readingRowReplacements: {
         get(id) {
+          const notificationHost = notificationRowIds.get(id);
+          if (notificationHost && notificationHost !== id) {
+            return result.turns.hostIdByHiddenRowId.get(notificationHost) ?? notificationHost;
+          }
           if (result.turns.nestedItemIds.has(id)) return undefined;
           const groupHost = liveGroupHosts.get(id) ?? retainedGroupHosts.get(id) ?? id;
           return (

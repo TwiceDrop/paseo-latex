@@ -1,5 +1,6 @@
 import type { StreamItem } from "@/types/stream";
 import { estimateAssistantMessageHeightFromCache } from "@/utils/assistant-message-height-estimate";
+import { getNotificationGroup } from "./notification-groups";
 import {
   DEFAULT_MOUNTED_RECENT_STREAM_ITEMS,
   findMountedWindowStart,
@@ -73,7 +74,7 @@ export function estimateStreamItemHeight({
     case "todo_list":
       return 144;
     case "notification":
-      return 88;
+      return getNotificationGroup(item) ? 68 : 88;
     case "compaction":
       return 72;
     default:
