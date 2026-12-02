@@ -1,7 +1,8 @@
-import type { StreamItem } from "@/types/stream";
+import { getAssistantReply, getStreamItemMessageId, type StreamItem } from "@/types/stream";
 import { continuesTurn } from "./turn-membership";
 
 export const DEFAULT_MOUNTED_RECENT_STREAM_ITEMS = 20;
+const INITIAL_MOUNTED_RECENT_STREAM_ITEMS = 10;
 
 type MountedRecentStreamItemsE2ETestGlobals = typeof globalThis & {
   __PASEO_E2E_WEB_MOUNTED_RECENT_STREAM_ITEMS?: unknown;
@@ -21,6 +22,20 @@ export function getMountedRecentStreamItems(): number {
       .__PASEO_E2E_WEB_MOUNTED_RECENT_STREAM_ITEMS,
   );
   return override ?? DEFAULT_MOUNTED_RECENT_STREAM_ITEMS;
+}
+
+export function findInitialMountedWindowStart(items: StreamItem[]): number {
+  const limit = Math.min(getMountedRecentStreamItems(), INITIAL_MOUNTED_RECENT_STREAM_ITEMS);
+  let start = Math.max(0, items.length - limit);
+  const first = items[start];
+  if (first && getAssistantReply(first)) {
+    // A plugin can project multiple rows for one reply. Keep that reply intact.
+    const messageId = getStreamItemMessageId(first);
+    while (start > 0 && getStreamItemMessageId(items[start - 1]!) === messageId) {
+      start -= 1;
+    }
+  }
+  return start;
 }
 
 export function findMountedWindowStart(input: {

@@ -56,6 +56,11 @@ export function planTimelineTailFetch() {
   } as const;
 }
 
+/** Whole-turn hosts expand the last projected item to its complete turn. */
+export function planTimelineInitialTailFetch() {
+  return { ...planTimelineTailFetch(), limit: 1 } as const;
+}
+
 export function planTimelineResumeFetch(
   range: { epoch: string; endSeq: number } | null | undefined,
 ): ProjectedTimelineForwardFetchPlan {

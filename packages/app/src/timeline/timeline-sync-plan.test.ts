@@ -3,6 +3,7 @@ import { TIMELINE_FETCH_PAGE_SIZE } from "@/timeline/timeline-fetch-policy";
 import {
   isTimelineCatchUpComplete,
   isTimelineResumeSnapshotAuthoritative,
+  planTimelineInitialTailFetch,
   planTimelineOlderFetch,
   planTimelinePromptJump,
   planTimelineResumeFetch,
@@ -10,6 +11,15 @@ import {
 } from "./timeline-sync-plan";
 
 describe("timeline sync planning", () => {
+  test("cold entry requests only the latest whole turn", () => {
+    expect(planTimelineInitialTailFetch()).toEqual({
+      direction: "tail",
+      limit: 1,
+      projection: "projected",
+      wholeTurns: true,
+    });
+  });
+
   test("agent synchronization checks a bounded tail page", () => {
     const plan = planTimelineTailFetch();
 

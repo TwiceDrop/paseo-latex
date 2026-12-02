@@ -17,12 +17,23 @@ const initial: HistoryStartPaginationInput = {
 function harness(initiallyVisible = false) {
   let geometry = { ...initial };
   const requests: Array<(value: boolean) => void> = [];
+  const triggers: boolean[] = [];
+  let pending: (() => void) | undefined;
   let settles = 0;
   const pagination = createHistoryStartPagination({
     initiallyVisible,
     read: () => geometry,
-    load: () => new Promise<boolean>((resolve) => requests.push(resolve)),
+    load: (background) => {
+      triggers.push(background);
+      return new Promise<boolean>((resolve) => requests.push(resolve));
+    },
     changed: () => {},
+    scheduleBackgroundLoad: (load) => {
+      pending = load;
+      return () => {
+        pending = undefined;
+      };
+    },
     scheduleSettle: () => {
       settles++;
     },
@@ -30,6 +41,12 @@ function harness(initiallyVisible = false) {
   return {
     pagination,
     requests,
+    triggers,
+    flushBackground: () => {
+      const work = pending;
+      pending = undefined;
+      work?.();
+    },
     get settles() {
       return settles;
     },
@@ -44,12 +61,16 @@ describe("history start pagination", () => {
   it("waits for a delayed request and its committed page before settling", async () => {
     const h = harness();
     h.pagination.update();
+    expect(h.pagination.state).toEqual({ status: "dormant", visible: true });
+    expect(h.requests).toHaveLength(0);
+    h.flushBackground();
+    expect(h.triggers).toEqual([true]);
     h.set({ progressKey: "10" });
     expect(h.settles).toBe(0);
     h.requests[0](true);
     await Promise.resolve();
     expect(h.settles).toBe(1);
-    expect(h.pagination.state.visible).toBe(false);
+    expect(h.pagination.state.visible).toBe(true);
     h.set({ isUnderfilled: false });
     h.pagination.settle();
     expect(h.pagination.state).toEqual({ status: "dormant", visible: true });
@@ -58,6 +79,7 @@ describe("history start pagination", () => {
   it("waits for the committed page after a request completes", async () => {
     const h = harness();
     h.pagination.update();
+    h.flushBackground();
     h.requests[0](true);
     await Promise.resolve();
     expect(h.settles).toBe(0);
@@ -75,14 +97,20 @@ describe("history start pagination", () => {
     expect(h.settles).toBe(0);
     h.pagination.dispose();
   });
-  it("continues short pages and reveals on exhaustion", async () => {
+  it("loads one short page in the background and waits for user intent", async () => {
     const h = harness();
     h.pagination.update();
+    h.flushBackground();
     h.set({ progressKey: "10" });
     h.requests[0](true);
     await Promise.resolve();
     h.pagination.settle();
-    expect(h.requests).toHaveLength(2);
+    h.pagination.update();
+    h.flushBackground();
+    expect(h.requests).toHaveLength(1);
+    expect(h.pagination.state).toEqual({ status: "dormant", visible: true });
+    h.pagination.rearm();
+    expect(h.triggers).toEqual([true, false]);
     h.set({ hasOlderHistory: false });
     h.requests[1](true);
     await Promise.resolve();
@@ -93,6 +121,7 @@ describe("history start pagination", () => {
     vi.useFakeTimers();
     const h = harness();
     h.pagination.update();
+    h.flushBackground();
     vi.advanceTimersByTime(15_000);
     expect(h.pagination.state).toEqual({ status: "failed", visible: true });
     h.pagination.rearm();
@@ -107,6 +136,30 @@ describe("history start pagination", () => {
     const h = harness(true);
     h.pagination.update();
     expect(h.pagination.state.visible).toBe(true);
+    h.pagination.dispose();
+  });
+  it("keeps the latest reply visible when the background page fails", async () => {
+    const h = harness();
+    h.pagination.update();
+    h.flushBackground();
+    h.requests[0](false);
+    await Promise.resolve();
+    expect(h.pagination.state).toEqual({ status: "failed", visible: true });
+    h.pagination.update();
+    h.flushBackground();
+    expect(h.requests).toHaveLength(1);
+    h.pagination.dispose();
+  });
+  it("waits for staged local rows and rechecks layout before loading", () => {
+    const h = harness();
+    h.set({ isInitialHistoryWindowPending: true });
+    expect(h.pagination.state.visible).toBe(true);
+    h.flushBackground();
+    expect(h.requests).toHaveLength(0);
+    h.set({ isInitialHistoryWindowPending: false });
+    h.set({ isUnderfilled: false });
+    h.flushBackground();
+    expect(h.requests).toHaveLength(0);
     h.pagination.dispose();
   });
   it("does not load a full viewport until user intent and respects inactive views", () => {
@@ -139,6 +192,7 @@ it("ignores a timed-out response after the reader retries", async () => {
   vi.useFakeTimers();
   const h = harness();
   h.pagination.update();
+  h.flushBackground();
   vi.advanceTimersByTime(15_000);
   h.pagination.rearm();
   h.requests[0](true);
@@ -156,6 +210,7 @@ it("does not repeat a successful page that made no progress", async () => {
   vi.useFakeTimers();
   const h = harness();
   h.pagination.update();
+  h.flushBackground();
   h.requests[0](true);
   await Promise.resolve();
   h.pagination.update();
@@ -173,6 +228,7 @@ it("waits until the cursor and active history are available", () => {
   h.set({ isLoadingOlderHistory: false });
   expect(h.requests).toHaveLength(0);
   h.set({ progressKey: "20" });
+  h.flushBackground();
   expect(h.requests).toHaveLength(1);
   h.pagination.dispose();
 });
@@ -188,6 +244,7 @@ it("reveals immediately on exhausted history without offering retry", () => {
 it("keeps a settled page pending while its view is inactive", async () => {
   const h = harness();
   h.pagination.update();
+  h.flushBackground();
   h.set({ progressKey: "10" });
   h.requests[0](true);
   await Promise.resolve();
@@ -205,12 +262,13 @@ it("keeps cached history visible after synchronization and subsequent pagination
   const h = harness();
   h.pagination.reveal();
   h.pagination.update();
+  h.flushBackground();
   h.set({ progressKey: "10" });
   h.requests[0](true);
   await Promise.resolve();
   h.pagination.settle();
   expect(h.pagination.state.visible).toBe(true);
-  expect(h.requests).toHaveLength(2);
+  expect(h.requests).toHaveLength(1);
   h.pagination.dispose();
 });
 
@@ -224,6 +282,7 @@ it.each([true, false])(
       topOverlayInset: 123,
     });
     let requests = 0;
+    let background: (() => void) | undefined;
     const pagination = createHistoryStartPagination({
       initiallyVisible: false,
       read: () => ({ ...initial, ...geometry, hasOlderHistory }),
@@ -232,11 +291,19 @@ it.each([true, false])(
         return new Promise<boolean>(() => {});
       },
       changed: () => {},
+      scheduleBackgroundLoad: (load) => {
+        background = load;
+        return () => {
+          background = undefined;
+        };
+      },
       scheduleSettle: () => {},
     });
     pagination.update();
+    expect(requests).toBe(0);
+    expect(pagination.state.visible).toBe(true);
+    background?.();
     expect(requests).toBe(hasOlderHistory ? 1 : 0);
-    expect(pagination.state.visible).toBe(!hasOlderHistory);
     pagination.dispose();
   },
 );
@@ -260,6 +327,7 @@ it("uses the forward native list's top edge to request older history", () => {
       return new Promise<boolean>(() => {});
     },
     changed: () => {},
+    scheduleBackgroundLoad: () => () => {},
     scheduleSettle: () => {},
   });
   pagination.rearm();
@@ -287,10 +355,15 @@ it.each([null, { ...initial, isReady: false }])(
         });
       },
       changed: () => {},
+      scheduleBackgroundLoad: (load) => {
+        const timer = setTimeout(load, 0);
+        return () => clearTimeout(timer);
+      },
       scheduleSettle: () => {},
     });
     try {
       pagination.update();
+      vi.advanceTimersByTime(0);
       geometry = inactive;
       pagination.update();
       complete(true);
@@ -308,8 +381,10 @@ it.each([null, { ...initial, isReady: false }])(
       geometry = { ...initial, progressKey: "10" };
       pagination.update();
       pagination.settle();
+      expect(requests).toBe(1);
+      expect(pagination.state.status).toBe("dormant");
+      pagination.rearm();
       expect(requests).toBe(2);
-      expect(pagination.state.status).toBe("loading");
       vi.advanceTimersByTime(15_000);
       expect(pagination.state.status).toBe("failed");
     } finally {

@@ -553,9 +553,12 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       hasLocalHistory,
       revealLoadedHistory,
       loadOlder,
+      expandInitialHistory,
     } = useStreamHistoryWindow({
       items: presentation.tail,
       loadRemoteOlder,
+      limitInitialMount:
+        isInitialHistoryLoading || routeBottomAnchorRequest?.reason === "initial-entry",
     });
     const isLoadingOlder = remoteIsLoadingOlder;
     const hasOlder = hasLocalHistory || remoteHasOlder;
@@ -1215,6 +1218,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                     isAuthoritativeHistoryReady,
                     isInitialHistoryLoading,
                     revealInitialHistory,
+                    expandInitialHistory,
                     onNearBottomChange: nearBottom.set,
                     onReadingPositionChange: handleReadingPositionChange,
                     onNearHistoryStart: loadOlder,

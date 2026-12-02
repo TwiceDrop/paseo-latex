@@ -6,6 +6,8 @@ export interface HistoryStartPaginationInput {
   hasOlderHistory: boolean;
   isLoadingOlderHistory: boolean;
   isReady: boolean;
+  /** Let the first local render window expand before testing room for a remote page. */
+  isInitialHistoryWindowPending?: boolean;
   progressKey: string | null;
 }
 
@@ -22,14 +24,17 @@ export function isHistoryStartLoadingOperation(state: HistoryStartPaginationStat
 export function createHistoryStartPagination(input: {
   initiallyVisible: boolean;
   read: () => HistoryStartPaginationInput | null;
-  load: () => Promise<boolean>;
+  load: (background: boolean) => Promise<boolean>;
   changed: (state: HistoryStartPaginationState) => void;
+  scheduleBackgroundLoad: (load: () => void) => () => void;
   scheduleSettle: () => void;
 }) {
   let state: HistoryStartPaginationState = { status: "dormant", visible: input.initiallyVisible };
   let requestedKey: string | null = null;
   let completed = false;
-  let fill = false;
+  let backgroundPageUsed = false;
+  let background = false;
+  let cancelBackgroundLoad: (() => void) | undefined;
   let generation = 0;
   let timeout: ReturnType<typeof setTimeout> | undefined;
 
@@ -40,6 +45,8 @@ export function createHistoryStartPagination(input: {
   };
   const clear = () => {
     generation++;
+    cancelBackgroundLoad?.();
+    cancelBackgroundLoad = undefined;
     clearTimeout(timeout);
     timeout = undefined;
   };
@@ -64,6 +71,19 @@ export function createHistoryStartPagination(input: {
     }
   };
 
+  const canLoad = (geometry: HistoryStartPaginationInput) =>
+    geometry.isReady &&
+    geometry.hasOlderHistory &&
+    !geometry.isLoadingOlderHistory &&
+    geometry.progressKey !== null &&
+    geometry.distanceFromHistoryStart <= HISTORY_START_THRESHOLD_PX;
+
+  const canLoadInBackground = (geometry: HistoryStartPaginationInput) =>
+    !backgroundPageUsed &&
+    !geometry.isInitialHistoryWindowPending &&
+    geometry.isUnderfilled &&
+    canLoad(geometry);
+
   const update = () => {
     const geometry = input.read();
     if (isHistoryStartLoadingOperation(state)) watchProgress(geometry);
@@ -79,24 +99,29 @@ export function createHistoryStartPagination(input: {
       return;
     }
     if (state.status === "settling" || state.status === "failed" || !geometry.isReady) return;
-    const atStart = geometry.distanceFromHistoryStart <= HISTORY_START_THRESHOLD_PX;
-    if (state.status === "dormant" && (!geometry.isUnderfilled || !geometry.hasOlderHistory)) {
-      publish("dormant", true);
-      return;
+    publish(state.status, true);
+    if (state.status === "ready" && canLoad(geometry)) {
+      startLoad(geometry, false);
+    } else if (state.status === "dormant" && canLoadInBackground(geometry)) {
+      cancelBackgroundLoad ??= input.scheduleBackgroundLoad(() => {
+        cancelBackgroundLoad = undefined;
+        const measured = input.read();
+        if (state.status === "dormant" && measured && canLoadInBackground(measured)) {
+          startLoad(measured, true);
+        }
+      });
     }
-    if (!atStart || (!geometry.isUnderfilled && state.status !== "ready")) return;
-    if (!geometry.hasOlderHistory) {
-      finish("dormant");
-      return;
-    }
-    if (geometry.isLoadingOlderHistory || geometry.progressKey === null) return;
-    fill = geometry.isUnderfilled;
+  };
+
+  const startLoad = (geometry: HistoryStartPaginationInput, automatic: boolean) => {
+    backgroundPageUsed = true;
+    background = automatic;
     requestedKey = geometry.progressKey;
     completed = false;
     publish("loading");
     const request = ++generation;
     watchProgress(geometry);
-    void input.load().then(
+    void input.load(automatic).then(
       (applied) => {
         if (request !== generation) return undefined;
         if (!applied) {
@@ -121,19 +146,17 @@ export function createHistoryStartPagination(input: {
       if (state.status !== "settling") return;
       const geometry = input.read();
       if (!geometry?.isReady) return;
-      clear();
-      if (fill && !geometry.isUnderfilled) {
-        publish("dormant", true);
-      } else if (geometry.distanceFromHistoryStart > HISTORY_START_THRESHOLD_PX) {
-        publish("ready", true);
-      } else if (!geometry.hasOlderHistory) {
-        publish("dormant", true);
-      } else {
-        publish("ready");
-        update();
-      }
+      finish(
+        !background &&
+          geometry.hasOlderHistory &&
+          geometry.distanceFromHistoryStart > HISTORY_START_THRESHOLD_PX
+          ? "ready"
+          : "dormant",
+      );
     },
     rearm() {
+      cancelBackgroundLoad?.();
+      cancelBackgroundLoad = undefined;
       if (state.status === "dormant" || state.status === "failed") publish("ready", true);
       update();
     },
@@ -142,6 +165,7 @@ export function createHistoryStartPagination(input: {
     },
     reset(visible: boolean) {
       clear();
+      backgroundPageUsed = false;
       publish("dormant", visible);
     },
     dispose: clear,

@@ -161,6 +161,7 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
     isAuthoritativeHistoryReady,
     isInitialHistoryLoading,
     revealInitialHistory,
+    expandInitialHistory,
     onNearBottomChange,
     onNearHistoryStart,
     isLoadingOlderHistory,
@@ -202,7 +203,6 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
   const scrollKeyboardDismiss = useScrollKeyboardDismiss();
   const isReleasedAtEndRef = useRef(false);
   const programmaticScrollEventBudgetRef = useRef(0);
-  const historyStartReadyRef = useRef(false);
   const historyStartSettleSchedulerRef = useRef<HistoryStartSettleScheduler | null>(null);
 
   const historyItems = useMemo(() => {
@@ -242,13 +242,9 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
       ...geometry,
       hasOlderHistory,
       isLoadingOlderHistory,
-      // Reveal an already-filled measured viewport immediately; keep waiting on
-      // rAF before auto-fetching older pages on underfilled views.
+      isInitialHistoryWindowPending: expandInitialHistory !== undefined,
       isReady:
-        isActive &&
-        isAuthoritativeHistoryReady &&
-        (historyStartReadyRef.current || !geometry.isUnderfilled || !hasOlderHistory) &&
-        hasMeasuredViewport,
+        isActive && isAuthoritativeHistoryReady && isListPlacedRef.current && hasMeasuredViewport,
       progressKey: olderHistoryProgressKey,
     };
   });
@@ -256,8 +252,9 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
     useHistoryStartPagination({
       initiallyVisible: !isInitialHistoryLoading,
       read: getHistoryStartPaginationInput,
-      load: async () => onNearHistoryStart(),
+      load: async (background) => onNearHistoryStart(background),
       scheduleSettle: () => scheduleHistoryStartSettle(),
+      expandInitialHistory: isActive && isListPlaced ? expandInitialHistory : undefined,
     });
   const evaluateHistoryStart = useStableEvent(() => historyStartPagination.update());
   const disposeHistoryStart = useStableEvent(() => historyStartPagination.dispose());
@@ -470,18 +467,13 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
   );
 
   useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      historyStartReadyRef.current = true;
-      evaluateHistoryStart();
-    });
     return () => {
-      cancelAnimationFrame(frame);
       userScrollGesture.reset();
       disposeHistoryStart();
       historyStartSettleSchedulerRef.current?.cancel();
       historyStartSettleSchedulerRef.current = null;
     };
-  }, [userScrollGesture, disposeHistoryStart, evaluateHistoryStart]);
+  }, [userScrollGesture, disposeHistoryStart]);
 
   useEffect(() => {
     const handle: StreamViewportHandle = {
@@ -692,6 +684,7 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
     }
   }, [
     evaluateHistoryStart,
+    expandInitialHistory,
     hasOlderHistory,
     isActive,
     isAuthoritativeHistoryReady,
@@ -749,8 +742,7 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
     );
   }, [historyStartPaginationState, hasOlderHistory, retryHistoryStart, t]);
 
-  // The launch splash stays up until the visible conversation has placed its rows. A hidden first
-  // fill means the cache had no history, so it waits on the host and shows its own loading state.
+  // The launch splash stays up until the visible conversation has placed its initial rows.
   useNativeSplashHold(isActive && !isListPlaced);
   const canExpandDrawDistance =
     drawDistance < NATIVE_STREAM_DRAW_DISTANCE &&

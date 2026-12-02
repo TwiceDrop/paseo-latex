@@ -4,6 +4,7 @@ import {
   expectTimelinePromptVisible,
   holdOlderHistoryPages,
   scrollTimelineRowIntoView,
+  scrollTimelineToNewestLoadedEdge,
   userScrollsTimelineToHistoryStart,
   waitForTimelineGeometryToSettle,
 } from "../support/helpers/timeline-pagination";
@@ -613,11 +614,6 @@ async function returnToExpandedSummary(page: Page, summary: Locator) {
   await scrollTimelineRowIntoView(page, summary);
 }
 
-async function expectInitialFillIsConcealed(page: Page) {
-  await expect(page.getByTestId("agent-initial-fill")).toBeVisible();
-  await expect(page.getByTestId("agent-chat-scroll")).toHaveCSS("opacity", "0");
-}
-
 async function expectFilledChatAtBottom(page: Page) {
   await expect(page.getByTestId("agent-initial-fill")).toBeHidden();
   const chat = page.getByTestId("agent-chat-scroll");
@@ -632,7 +628,7 @@ async function expectFilledChatAtBottom(page: Page) {
     .toEqual({ hasOverflow: true, atBottom: true });
 }
 
-test("fills collapsed history before revealing a fresh chat", async ({ page }) => {
+test("reveals the latest collapsed turn while one older page loads", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize({ width: 1280, height: 1000 });
   await useChatDisplay(page, "collapseTurns");
@@ -641,18 +637,15 @@ test("fills collapsed history before revealing a fresh chat", async ({ page }) =
     const history = await holdOlderHistoryPages(page, agent);
     await openAgentRoute(page, agent);
     await history.expectRequestedPages(1);
-    await expectInitialFillIsConcealed(page);
-    history.releasePage(1);
-    await history.expectRequestedPages(2);
-    await expectInitialFillIsConcealed(page);
-    history.releasePage(2);
-    await expectFilledChatAtBottom(page);
-    await page.setViewportSize({ width: 1280, height: 8000 });
-    await history.expectRequestedPages(3);
     await expect(page.getByTestId("agent-chat-scroll")).toHaveCSS("opacity", "1");
     await expect(page.getByTestId("agent-initial-fill")).toBeHidden();
-    history.releasePage(3);
-    await history.expectSettledWithRequestedPages(3);
+    await expect(page.getByText("Completed 120 commands", { exact: true })).toBeVisible();
+    history.releasePage(1);
+    await history.expectSettledWithRequestedPages(1);
+    await userScrollsTimelineToHistoryStart(page);
+    await history.expectRequestedPages(2);
+    history.releasePage(2);
+    await history.expectSettledWithRequestedPages(2);
     history.expectNoRepeatedEntries();
   } finally {
     await agent.cleanup();
@@ -671,8 +664,12 @@ test("loads complete long turns and preserves expansion while revealing older hi
     await openAgentRoute(page, agent);
     await history.expectRequestedPages(1);
     history.releasePage(1);
+    await history.expectSettledWithRequestedPages(1);
+    await userScrollsTimelineToHistoryStart(page);
     await history.expectRequestedPages(2);
     history.releasePage(2);
+    await history.expectSettledWithRequestedPages(2);
+    await scrollTimelineToNewestLoadedEdge(page);
     await expectFilledChatAtBottom(page);
     await expectComposerVisible(page);
     const latest = page

@@ -23,9 +23,7 @@ interface LongTimelineAgentOptions {
 export interface LongTimelineAgent extends MockAgentWorkspace {
   /** Every seeded prompt, oldest first, so a test can name the nth turn. */
   prompts: string[];
-  firstOlderPagePrompt: string;
   initialTailAnchorPrompt: string;
-  initialTailOldestPrompt: string;
   /** The newest prompt on the first older page, adjacent to the initial tail. */
   newestOlderPagePrompt: string;
   oldestPrompt: string;
@@ -100,10 +98,8 @@ export async function seedLongMockAgentTimeline(
   return {
     ...agent,
     prompts: Array.from({ length: options.turns }, (_unused, index) => promptForTurn(index)),
-    firstOlderPagePrompt: promptForTurn(Math.max(0, options.turns - 40)),
     initialTailAnchorPrompt: promptForTurn(Math.max(0, options.turns - 5)),
-    initialTailOldestPrompt: promptForTurn(Math.max(0, options.turns - 20)),
-    newestOlderPagePrompt: promptForTurn(Math.max(0, options.turns - 21)),
+    newestOlderPagePrompt: promptForTurn(Math.max(0, options.turns - 2)),
     oldestPrompt: promptForTurn(0),
     newestPrompt: promptForTurn(options.turns - 1),
   };
@@ -233,11 +229,23 @@ export async function scrollThroughOlderHistoryPages(
   history: OlderHistoryPages,
 ): Promise<void> {
   for (let pageNumber = 0; pageNumber < pageCount; pageNumber += 1) {
-    await userScrollsTimelineToHistoryStart(page);
-    await history.expectRequestedPages(pageNumber + 1);
+    if (pageNumber === 0) {
+      await startFirstOlderHistoryPage(page, history);
+    } else {
+      await userScrollsTimelineToHistoryStart(page);
+      await history.expectRequestedPages(pageNumber + 1);
+    }
     history.releasePage(pageNumber + 1);
     await history.expectSettledWithRequestedPages(pageNumber + 1);
   }
+}
+
+export async function startFirstOlderHistoryPage(page: Page, history: OlderHistoryPages) {
+  const timeline = page.locator('[data-testid="agent-chat-scroll"]:visible').first();
+  await expect(timeline).toHaveCSS("opacity", "1");
+  await waitForTimelineGeometryToSettle(page);
+  if (history.requestCount() === 0) await userScrollsTimelineToHistoryStart(page);
+  await history.expectRequestedPages(1);
 }
 
 export async function rememberTimelinePromptPosition(
@@ -695,7 +703,9 @@ export async function scrollTimelineUntilOlderHistoryIsReachable(
 ): Promise<void> {
   const scroll = page.locator('[data-testid="agent-chat-scroll"]:visible').first();
   const prompt = scroll.getByText(oldestPrompt, { exact: true });
+  const loading = page.getByTestId("load-older-history-spinner");
   for (let attempt = 0; attempt < 10; attempt += 1) {
+    await expect(loading).toBeHidden();
     if ((await prompt.count()) > 0) {
       await expect(prompt).toBeVisible();
       return;

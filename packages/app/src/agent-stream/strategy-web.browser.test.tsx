@@ -84,6 +84,7 @@ interface MountTimelineOptions {
   isMobileBreakpoint?: boolean;
   historyVirtualized?: StreamItem[];
   viewportHeight?: number;
+  initiallyLoading?: boolean;
 }
 
 function mountTimeline(
@@ -93,6 +94,7 @@ function mountTimeline(
     isMobileBreakpoint = true,
     historyVirtualized = [],
     viewportHeight = VIEWPORT_HEIGHT,
+    initiallyLoading = false,
   }: MountTimelineOptions = {},
 ) {
   host.style.height = `${viewportHeight}px`;
@@ -115,7 +117,8 @@ function mountTimeline(
     listEmptyComponent: null,
     viewportRef,
     routeBottomAnchorRequest: null,
-    isAuthoritativeHistoryReady: true,
+    isAuthoritativeHistoryReady: !initiallyLoading,
+    isInitialHistoryLoading: initiallyLoading,
     onNearBottomChange: () => {},
     onNearHistoryStart: async () => true,
     isLoadingOlderHistory: false,
@@ -338,6 +341,41 @@ describe("web disclosure hold", () => {
 });
 
 describe("web history start", () => {
+  it("reveals a short initial reply before starting an older page and keeps it visible on failure", async () => {
+    const loads: boolean[] = [];
+    let finish!: (applied: boolean) => void;
+    const timeline = mountTimeline([], {
+      initiallyLoading: true,
+      olderHistory: {
+        hasOlderHistory: true,
+        olderHistoryProgressKey: "epoch:2",
+        onNearHistoryStart: (background) => {
+          loads.push(background);
+          return new Promise((resolve) => {
+            finish = resolve;
+          });
+        },
+      },
+    });
+    const loader = () => host.querySelector('[data-testid="agent-initial-fill"]');
+    const scroller = () => host.querySelector<HTMLElement>('[data-testid="agent-chat-scroll"]')!;
+    expect(loader()).not.toBeNull();
+
+    timeline.render({ historyMounted: [assistantRow(2)] }, { isAuthoritativeHistoryReady: true });
+    expect(loader()).toBeNull();
+    expect(scroller().style.opacity).toBe("1");
+    expect(loads).toEqual([]);
+
+    await timeline.settle();
+    const slot = host.querySelector('[data-testid="older-history-slot"]')!;
+    expect(loads).toEqual([true]);
+    expect(slot.querySelector('[data-testid="load-older-history-spinner"]')).not.toBeNull();
+    await act(async () => finish(false));
+    expect(slot.querySelector("button")).not.toBeNull();
+    expect(scroller().style.opacity).toBe("1");
+    expect(loader()).toBeNull();
+  });
+
   it("loads older history when an upward wheel lands at the start after the reader stopped following", async () => {
     let olderHistoryLoads = 0;
     const history = [1, 2, 3, 4, 5, 6].map((index) => row(index));

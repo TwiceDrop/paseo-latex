@@ -199,6 +199,8 @@ class TimelineWorld {
   readonly forcedTimelineTailReplacements = new Set<string>();
   readonly reportedCurrent: TimelineCurrentReport[] = [];
   cacheGate: Deferred<void> | null = null;
+  hasDisplayOnlyCache = false;
+  supportsWholeTurns = false;
   readonly sync = createViewedTimelineSync({
     replaceDemandedAgentIds: () => undefined,
     onCatchUpEnded: (agentId) => {
@@ -214,8 +216,10 @@ class TimelineWorld {
       this.cacheRequests.push(agentId);
       this.cacheRequestWaiters.shift()?.(agentId);
       await this.cacheGate?.promise;
+      return !this.hasDisplayOnlyCache;
     },
     canCheckFreshness: () => this.checksFreshness,
+    canFetchWholeTurns: () => this.supportsWholeTurns,
     applyCurrentTimeline: (agentId) => {
       this.appliedCurrent.push(agentId);
     },
@@ -372,25 +376,38 @@ class TimelineWorld {
   }
 }
 
-test("uses a tail fetch when an agent becomes visible", async () => {
-  const world = new TimelineWorld();
-  world.sync.setConnected(true);
-  world.sync.replaceVisibleAgentIds("workspace", ["agent-a"]);
-  const membership = await world.nextMembership();
-  membership.succeed();
+test.each([
+  { wholeTurns: true, displayOnly: false, limit: 1 },
+  { wholeTurns: true, displayOnly: true, limit: 40 },
+  { wholeTurns: false, displayOnly: false, limit: 40 },
+])(
+  "uses a tail limit of $limit on entry (whole turns: $wholeTurns, display-only cache: $displayOnly)",
+  async ({ wholeTurns, displayOnly, limit }) => {
+    const world = new TimelineWorld();
+    world.supportsWholeTurns = wholeTurns;
+    world.hasDisplayOnlyCache = displayOnly;
+    world.sync.setConnected(true);
+    world.sync.replaceVisibleAgentIds("workspace", ["agent-a"]);
+    const membership = await world.nextMembership();
+    membership.succeed();
 
-  const fetch = await world.nextFetch("agent-a");
-  expect(fetch.request).toEqual({
-    direction: "tail",
-    limit: 40,
-    projection: "projected",
-    wholeTurns: true,
-  });
-  fetch.respond({ hasNewer: false });
-});
+    const fetch = await world.nextFetch("agent-a");
+    expect(fetch.request).toEqual({
+      direction: "tail",
+      limit,
+      projection: "projected",
+      wholeTurns: true,
+    });
+    fetch.respond({ hasNewer: false });
+    await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
+    world.expectNoPendingFetch();
+    world.sync.dispose();
+  },
+);
 
 test("loads the cache before choosing the authoritative network request", async () => {
   const world = new TimelineWorld();
+  world.supportsWholeTurns = true;
   world.cacheGate = deferred<void>();
   world.sync.setConnected(true);
   world.sync.replaceVisibleAgentIds("workspace", ["agent-a"]);
@@ -1557,6 +1574,7 @@ test.each([false, true])(
   async (checksFreshness) => {
     vi.useFakeTimers();
     const world = checksFreshness ? freshnessWorld() : new TimelineWorld();
+    world.supportsWholeTurns = true;
     try {
       world.cacheGate = deferred<void>();
       world.sync.setConnected(true);
@@ -1571,7 +1589,7 @@ test.each([false, true])(
       world.expectNoPendingFetch();
       membership.succeed();
       const fetch = await world.nextFetch("agent-a");
-      expect(fetch.request.direction).toBe("tail");
+      expect(fetch.request).toMatchObject({ direction: "tail", limit: 40 });
       fetch.respond({ hasNewer: false });
 
       await vi.advanceTimersByTimeAsync(0);

@@ -641,9 +641,14 @@ describe("projected child history", () => {
           }
         },
         changed: () => {},
+        scheduleBackgroundLoad: (load) => {
+          const timer = setTimeout(load, 0);
+          return () => clearTimeout(timer);
+        },
         scheduleSettle: () => {},
       });
       pagination.update();
+      await vi.advanceTimersByTimeAsync(0);
       expect(timeouts).toEqual([10_000]);
       await vi.advanceTimersByTimeAsync(10_000);
       expect(pagination.state.status).toBe("failed");

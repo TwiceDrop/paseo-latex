@@ -431,6 +431,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     isAuthoritativeHistoryReady,
     isInitialHistoryLoading,
     revealInitialHistory,
+    expandInitialHistory,
     onNearBottomChange,
     onReadingPositionChange,
     onNearHistoryStart,
@@ -497,7 +498,6 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   const lastProjectedRangeOffsetRef = useRef<number | null>(null);
   const syncLayoutPassesRef = useRef(0);
   const syncLayoutResetScheduledRef = useRef(false);
-  const historyStartReadyRef = useRef(false);
   const readingAnchor = useMemo(createReadingAnchor, []);
   const measuredRowHeights = useRef(new Map<string, { width: number; height: number }>());
   const mountedRowSnapshotRef = useRef<MountedRowSnapshot>({
@@ -674,15 +674,10 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       isUnderfilled,
       hasOlderHistory,
       isLoadingOlderHistory,
+      isInitialHistoryWindowPending: expandInitialHistory !== undefined,
       // An explicit jump owns the landing position. Revealing another local
       // page here changes the virtual index before the target has mounted.
-      // Reveal an already-filled viewport during initial layout before paint;
-      // still wait for rAF before auto-fetching older pages on underfilled views.
-      isReady:
-        (historyStartReadyRef.current || !isUnderfilled || !hasOlderHistory) &&
-        isAuthoritativeHistoryReady &&
-        bottomAnchorSettled &&
-        !isJumpSettling(),
+      isReady: isAuthoritativeHistoryReady && bottomAnchorSettled && !isJumpSettling(),
       progressKey: olderHistoryProgressKey,
     };
   });
@@ -690,8 +685,9 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     useHistoryStartPagination({
       initiallyVisible: !isInitialHistoryLoading,
       read: getHistoryStartPaginationInput,
-      load: async () => onNearHistoryStart(),
+      load: async (background) => onNearHistoryStart(background),
       scheduleSettle: () => scheduleHistoryStartPrependSettle(),
+      expandInitialHistory: isActive ? expandInitialHistory : undefined,
     });
   const evaluateHistoryStart = useStableEvent(() => historyStartPagination.update());
   const disposeHistoryStart = useStableEvent(() => historyStartPagination.dispose());
@@ -1150,18 +1146,12 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   ]);
 
   useEffect(() => {
-    const frame = window.requestAnimationFrame(() => {
-      historyStartReadyRef.current = true;
-      evaluateHistoryStart();
-    });
     return () => {
-      window.cancelAnimationFrame(frame);
-      historyStartReadyRef.current = false;
       disposeHistoryStart();
       historyStartSettleSchedulerRef.current?.cancel();
       historyStartSettleSchedulerRef.current = null;
     };
-  }, [disposeHistoryStart, evaluateHistoryStart]);
+  }, [disposeHistoryStart]);
 
   useLayoutEffect(() => {
     if (!isActiveRef.current || !isActivationReady) {
@@ -1244,7 +1234,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     virtualTotalSize,
   ]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isActive) {
       return;
     }
@@ -1259,6 +1249,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     }
   }, [
     evaluateHistoryStart,
+    expandInitialHistory,
     hasOlderHistory,
     isActive,
     isAuthoritativeHistoryReady,

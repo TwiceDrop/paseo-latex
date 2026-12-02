@@ -14,6 +14,29 @@ afterEach(() => {
 });
 
 describe("useStreamHistoryWindow", () => {
+  it("mounts a short suffix of a long first turn and reveals the rest locally after paint", () => {
+    const turn = [
+      message("prompt", "user_message"),
+      ...Array.from({ length: 35 }, (_, index) => message(`reply-${index}`, "assistant_message")),
+      message("latest-complete-reply", "assistant_message"),
+    ];
+    const loadRemoteOlder = vi.fn();
+    const emptyHistory: StreamItem[] = [];
+    const { result, rerender } = renderHook(
+      ({ items }: { items: StreamItem[] }) =>
+        useStreamHistoryWindow({ items, loadRemoteOlder, limitInitialMount: true }),
+      { initialProps: { items: emptyHistory } },
+    );
+    rerender({ items: turn });
+    expect(turn.slice(result.current.start)).toHaveLength(10);
+    expect(turn.at(-1)?.id).toBe("latest-complete-reply");
+    expect(result.current.hasLocalHistory).toBe(true);
+    act(() => result.current.expandInitialHistory?.());
+    expect(result.current.start).toBe(0);
+    expect(result.current.expandInitialHistory).toBeUndefined();
+    expect(loadRemoteOlder).not.toHaveBeenCalled();
+  });
+
   it("mounts only the most recent 20 items by default", () => {
     const items = Array.from({ length: 11 }, (_, turn) => [
       message(`u${turn}`, "user_message"),
@@ -33,16 +56,15 @@ describe("useStreamHistoryWindow", () => {
       configurable: true,
     });
     const loadRemoteOlder = vi.fn(async () => true);
-    const { result } = renderHook(() =>
-      useStreamHistoryWindow({
-        items: [
-          message("u1", "user_message"),
-          message("a1", "assistant_message"),
-          message("u2", "user_message"),
-          message("a2", "assistant_message"),
-        ],
-        loadRemoteOlder,
-      }),
+    const items = [
+      message("u1", "user_message"),
+      message("a1", "assistant_message"),
+      message("u2", "user_message"),
+      message("a2", "assistant_message"),
+    ];
+    const { result, rerender } = renderHook(
+      ({ history }) => useStreamHistoryWindow({ items: history, loadRemoteOlder }),
+      { initialProps: { history: items } },
     );
 
     expect(result.current.start).toBe(2);
@@ -52,6 +74,10 @@ describe("useStreamHistoryWindow", () => {
 
     await act(async () => result.current.loadOlder());
     expect(loadRemoteOlder).toHaveBeenCalledOnce();
+    rerender({
+      history: [message("u0", "user_message"), message("a0", "assistant_message"), ...items],
+    });
+    expect(result.current.start).toBe(0);
   });
 
   it("keeps its boundary at the same item when loaded history is prepended", () => {

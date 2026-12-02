@@ -91,6 +91,7 @@ function createOwner(
     applyTurnLiveness,
     ports: {
       canCheckFreshness: () => checksFreshness,
+      canFetchWholeTurns: () => true,
       observe,
       readCursor: () => {
         if (!checksFreshness) return undefined;
@@ -122,6 +123,84 @@ function applySynced(agentId: string, seq: number): void {
 afterEach(() => useSessionStore.getState().clearSession(SERVER_ID));
 
 describe("viewed timeline persistence", () => {
+  it("confirms a cold timeline miss without waiting for directory metadata", async () => {
+    useSessionStore.getState().initializeSession(SERVER_ID, null);
+    const replica = createTimelineReplica({
+      serverId: SERVER_ID,
+      storage: { readTimeline: async () => undefined, commitTimeline: () => undefined },
+      prepareAgent: () => new Promise<void>(() => {}),
+    });
+    await replica.prepare(AGENT_ID);
+    const session = useSessionStore.getState().sessions[SERVER_ID];
+    expect(hasRestoredCachedTimeline(session, AGENT_ID)).toBe(true);
+    expect(selectAgentTimelineState(session, AGENT_ID).status).toBe("cold");
+  });
+
+  it("keeps older cached rows and their persisted range when opening a warm chat", async () => {
+    useSessionStore.getState().initializeSession(SERVER_ID, null);
+    const cached = {
+      ...cachedTimeline(),
+      items: [item("older", "older", 1), ...cachedTimeline().items],
+    };
+    const commits: CachedTimeline[] = [];
+    const fetches: Array<Parameters<ViewedTimelineOwnerPorts["fetchPage"]>[1]> = [];
+    const owner = createOwner(
+      {
+        readTimeline: async () => cached,
+        commitTimeline: (_serverId, _agentId, timeline) => {
+          commits.push(timeline);
+        },
+      },
+      undefined,
+      async (_agentId, request) => {
+        fetches.push(request);
+        owner.applyTimelineResponse(
+          {
+            requestId: "warm-catch-up",
+            agentId: AGENT_ID,
+            agent: null,
+            direction: "after",
+            projection: "projected",
+            epoch: "epoch-1",
+            reset: false,
+            staleCursor: false,
+            gap: false,
+            window: { minSeq: 1, maxSeq: 4, nextSeq: 5 },
+            startCursor: null,
+            endCursor: null,
+            entries: [],
+            hasOlder: false,
+            hasNewer: false,
+            error: null,
+          },
+          true,
+        );
+        return { hasNewer: false, endCursor: null };
+      },
+    );
+    try {
+      owner.setConnected(true);
+      owner.replaceVisibleAgentIds("test", [AGENT_ID]);
+      await expect.poll(() => owner.getAgentTimelineStatus(AGENT_ID)).toBe("ready");
+      expect(fetches).toEqual([
+        {
+          direction: "after",
+          cursor: { epoch: "epoch-1", seq: 4 },
+          limit: 40,
+          projection: "projected",
+          wholeTurns: true,
+        },
+      ]);
+      expect(commits.at(-1)).toMatchObject({
+        items: cached.items,
+        range: cached.range,
+        hasOlder: true,
+      });
+    } finally {
+      owner.dispose();
+    }
+  });
+
   it("keeps one complete reply when live chunks arrive before a cached chat catches up", async () => {
     useSessionStore.getState().initializeSession(SERVER_ID, null);
     const partial = "Paragraph 1. Paragraph 2.";
@@ -241,6 +320,7 @@ describe("viewed timeline persistence", () => {
       applyTurnLiveness: () => undefined,
       ports: {
         canCheckFreshness: () => false,
+        canFetchWholeTurns: () => false,
         observe: () => ({ ready: Promise.resolve(), release: async () => undefined }),
         readCursor: () => undefined,
         fetchPage: async (_agentId, request) => {
@@ -1511,6 +1591,7 @@ describe("create handoff lifetime", () => {
       applyTurnLiveness: () => undefined,
       ports: {
         canCheckFreshness: () => false,
+        canFetchWholeTurns: () => false,
         observe: () => ({ ready: Promise.resolve(), release: async () => undefined }),
         readCursor: () => undefined,
         fetchPage: async () => {
@@ -1683,6 +1764,7 @@ describe("a chat that was empty when it went offline", () => {
       applyTurnLiveness: () => undefined,
       ports: {
         canCheckFreshness: () => true,
+        canFetchWholeTurns: () => false,
         observe: () => ({ ready: Promise.resolve(), release: async () => undefined }),
         readCursor: (agentId) => {
           const timeline = selectAgentTimelineState(
@@ -2156,6 +2238,7 @@ describe("archived timeline lifetime", () => {
       applyTurnLiveness: () => undefined,
       ports: {
         canCheckFreshness: () => false,
+        canFetchWholeTurns: () => false,
         observe: () => ({ ready: Promise.resolve(), release: async () => undefined }),
         readCursor: () => undefined,
         fetchPage: async (agentId) => {

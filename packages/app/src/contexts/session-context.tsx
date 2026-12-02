@@ -296,6 +296,8 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     const sync = getHostRuntimeStore().createViewedTimelineOwner(serverId, {
       canCheckFreshness: () =>
         client.getLastServerInfoMessage()?.features?.timelineFreshnessCheck === true,
+      canFetchWholeTurns: () =>
+        client.getLastServerInfoMessage()?.features?.wholeTurnTimeline === true,
       observe: (agentIds, cursors) => {
         const observation = client.observeTimeline(agentIds, { cursors });
         observation.subscribe({

@@ -42,6 +42,7 @@ test.describe("Agent timeline resume", () => {
     try {
       await openAgentTimeline(page, agent);
       await expectTimelinePromptVisible(page, agent.newestPrompt);
+      await expectTimelinePromptVisible(page, agent.newestOlderPagePrompt);
       const requests = rememberTimelineRequestCounts(gate);
       await disconnectViewedTimeline(page, gate);
       const background = await commitTimelineTurnsWhileDisconnected(agent, 24);
@@ -66,6 +67,7 @@ test.describe("Agent timeline resume", () => {
     try {
       await openAgentTimeline(page, agent);
       await expectTimelinePromptVisible(page, agent.newestPrompt);
+      await expectTimelinePromptVisible(page, agent.initialTailAnchorPrompt);
       await scrollTimelinePromptIntoView(page, agent.initialTailAnchorPrompt);
       const presentation = await rememberTimelinePresentation(page, agent.initialTailAnchorPrompt);
 
@@ -118,6 +120,7 @@ test.describe("Agent timeline resume", () => {
     try {
       await openAgentTimeline(page, agent);
       await expectTimelinePromptVisible(page, agent.newestPrompt);
+      await expectTimelinePromptVisible(page, agent.newestOlderPagePrompt);
       const requests = rememberTimelineRequestCounts(gate);
 
       await reopenWithFreshnessCheckUnanswered(page, gate, agent);
@@ -139,6 +142,7 @@ test.describe("Agent timeline resume", () => {
     try {
       await openAgentTimeline(page, agent);
       await expectTimelinePromptVisible(page, agent.newestPrompt);
+      await expectTimelinePromptVisible(page, agent.newestOlderPagePrompt);
       const presentation = await rememberTimelinePresentation(page, agent.newestPrompt);
 
       await disconnectViewedTimeline(page, gate);

@@ -164,9 +164,10 @@ it("feeds restored layout to timeline sync as a release signal, not a subscripti
   const observed: string[][] = [];
   const sync = createViewedTimelineSync({
     replaceDemandedAgentIds: () => undefined,
-    prepare: async () => undefined,
+    prepare: async () => true,
     isArchived: () => false,
     canCheckFreshness: () => false,
+    canFetchWholeTurns: () => false,
     applyCurrentTimeline: () => undefined,
     observe: (agentIds) => {
       observed.push(agentIds);

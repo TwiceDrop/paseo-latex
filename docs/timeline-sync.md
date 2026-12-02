@@ -68,11 +68,11 @@ leave the chat on pre-rewind history while the new epoch streams.
 
 Initialization timeouts guard lack of catch-up progress, not the full multi-page sync. A successful page that queues the next `after` page refreshes the watchdog.
 
-Opening or resuming an agent fetches the latest available turns with a soft target of 40
-projected items. Backward pages and prompt-jump windows also include whole turns, including
-all currently available rows of an active run. There is no per-turn cap: a large run can
-exceed the target. Local history mounting uses the same boundaries so revealing older rows
-does not change the collapse state of a turn already displayed.
+On a confirmed cache miss, a whole-turn host gets a tail request with a target of one
+projected item, which expands to the complete latest turn. Ordinary tail refreshes and backward
+pages use a target of 40. Whole-turn pages can exceed the target to include all available rows of
+a large or active run. On cold entry the client mounts a recent suffix first, then restores the
+turn-aligned local window after the first paint. Turn folding uses the whole loaded turn.
 
 `wholeTurns` is a preference negotiated once at the client fetch boundary. Hosts advertising
 `features.wholeTurnTimeline` receive it; other hosts receive the existing item-based request.
@@ -82,8 +82,7 @@ Source coverage still includes interleaved tool updates.
 
 Canonical IDs define runs. With missing IDs, human prompts, heartbeats and typed received
 agent messages each start a fallback turn. This deterministic fallback is shared by paging
-and presentation; it cannot recover historical batching or steering. An underfilled viewport
-loads older history until it fills or history is exhausted. Further history is user-driven.
+and presentation; it cannot recover historical batching or steering.
 
 A failed catch-up or subscription reconcile retries on its own, doubling from 1s to a 30s ceiling.
 A fixed 1s retry turned a persistent daemon-side refusal — a Codex thread that already has an active
@@ -95,11 +94,10 @@ Background retries are silent. The retry the user presses in the sync-error call
 user action and owns its pending state: `retrying` is a status the sync model publishes, not a React
 boolean, so the button reports in-flight and the callout returns to `error` when the attempt fails.
 
-Reaching the history-start threshold loads one older page and preserves the visible content anchor.
-Cursor progress does not trigger another page. The user must leave and return to the threshold unless
-the anchored page still leaves the viewport at history start, as with short or compacted content; in
-that case pagination continues as one loading operation until the page fills the viewport or history
-is exhausted.
+The latest reply is visible as soon as the initial viewport is placed. If the local window still
+falls short of the viewport, the timeline can load one older page after the first paint. The history
+slot shows progress and offers retry while the latest reply stays visible. Further pages load when
+the reader scrolls toward the history-start threshold. Prepending keeps the visible content anchored.
 
 ## Durable item anchors
 

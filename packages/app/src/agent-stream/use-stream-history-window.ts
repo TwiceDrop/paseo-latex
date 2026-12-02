@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getStreamItemMessageId, type StreamItem } from "@/types/stream";
-import { findMountedWindowStart, getMountedRecentStreamItems } from "./history-window";
+import { useStableEvent } from "@/hooks/use-stable-event";
+import {
+  findInitialMountedWindowStart,
+  findMountedWindowStart,
+  getMountedRecentStreamItems,
+} from "./history-window";
 
 // Callers reveal a message, not a row: an assistant message is several block rows and
 // the window has to open at the first of them.
@@ -50,12 +55,18 @@ function reconcileHistoryWindow(input: {
 
 export function useStreamHistoryWindow(input: {
   items: StreamItem[];
-  loadRemoteOlder: () => boolean | Promise<boolean>;
+  loadRemoteOlder: (background: boolean) => boolean | Promise<boolean>;
+  limitInitialMount?: boolean;
 }) {
   const { items, loadRemoteOlder } = input;
-  const initialStart = useMemo(
+  const [initialMount, setInitialMount] = useState(input.limitInitialMount === true);
+  const recentStart = useMemo(
     () => findMountedWindowStart({ items, minMountedCount: getMountedRecentStreamItems() }),
     [items],
+  );
+  const initialStart = useMemo(
+    () => (initialMount ? findInitialMountedWindowStart(items) : recentStart),
+    [initialMount, items, recentStart],
   );
   const initialBoundaryItemId = initialStart === 0 ? null : (items[initialStart]?.id ?? null);
   const [window, setWindow] = useState(() => ({
@@ -87,6 +98,17 @@ export function useStreamHistoryWindow(input: {
     );
   }, [boundaryIndex, initialBoundaryItemId, items.length]);
 
+  const expandInitialHistory = useStableEvent(() => {
+    if (!initialMount) return;
+    setInitialMount(false);
+    if (recentStart < start) {
+      setWindow({
+        boundaryItemId: recentStart === 0 ? null : (items[recentStart]?.id ?? null),
+        initialized: true,
+      });
+    }
+  });
+
   const revealLoadedHistory = useCallback(
     (itemId?: string): boolean => {
       const targetIndex = itemId ? findMessageRowIndex(items, itemId) : -1;
@@ -97,17 +119,28 @@ export function useStreamHistoryWindow(input: {
       if (nextStart === start) {
         return false;
       }
+      setInitialMount(false);
       setWindow({
-        boundaryItemId: items[nextStart]?.id ?? null,
+        // A fully revealed window must include the next remote prepend.
+        boundaryItemId: nextStart === 0 ? null : (items[nextStart]?.id ?? null),
         initialized: true,
       });
       return true;
     },
     [items, start],
   );
-  const loadOlder = useCallback(async (): Promise<boolean> => {
-    return revealLoadedHistory() || (await loadRemoteOlder());
-  }, [loadRemoteOlder, revealLoadedHistory]);
+  const loadOlder = useCallback(
+    async (background = false): Promise<boolean> => {
+      return revealLoadedHistory() || (await loadRemoteOlder(background));
+    },
+    [loadRemoteOlder, revealLoadedHistory],
+  );
 
-  return { start, hasLocalHistory: start > 0, revealLoadedHistory, loadOlder };
+  return {
+    start,
+    hasLocalHistory: start > 0,
+    revealLoadedHistory,
+    loadOlder,
+    expandInitialHistory: initialMount && recentStart < start ? expandInitialHistory : undefined,
+  };
 }

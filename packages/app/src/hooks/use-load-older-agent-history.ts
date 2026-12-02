@@ -111,24 +111,27 @@ export function useLoadOlderAgentHistory({
     [agentId, serverId, setOlderFetchInFlight],
   );
 
-  const loadOlder = useCallback(async (): Promise<boolean> => {
-    const session = useSessionStore.getState().sessions[serverId];
-    const timeline = selectAgentTimelineState(session, agentId);
-    return await loadOlderAgentHistory(agentId, {
-      client: session?.client
-        ? {
-            fetchAgentTimeline: (timelineAgentId, request) =>
-              getHostRuntimeStore().fetchAgentTimeline(serverId, timelineAgentId, request),
-          }
-        : null,
-      cursor: timeline.status === "synced" ? (timeline.range ?? undefined) : undefined,
-      hasOlder: timeline.status === "synced" && timeline.older === "available",
-      isLoadingOlder: session?.agentTimelineOlderFetchInFlight.get(agentId) === true,
-      setInFlight,
-      toast,
-      failedMessage: t("loadOlderHistory.failed"),
-    });
-  }, [agentId, serverId, setInFlight, toast, t]);
+  const loadOlder = useCallback(
+    async (background = false): Promise<boolean> => {
+      const session = useSessionStore.getState().sessions[serverId];
+      const timeline = selectAgentTimelineState(session, agentId);
+      return await loadOlderAgentHistory(agentId, {
+        client: session?.client
+          ? {
+              fetchAgentTimeline: (timelineAgentId, request) =>
+                getHostRuntimeStore().fetchAgentTimeline(serverId, timelineAgentId, request),
+            }
+          : null,
+        cursor: timeline.status === "synced" ? (timeline.range ?? undefined) : undefined,
+        hasOlder: timeline.status === "synced" && timeline.older === "available",
+        isLoadingOlder: session?.agentTimelineOlderFetchInFlight.get(agentId) === true,
+        setInFlight,
+        toast: background ? undefined : toast,
+        failedMessage: t("loadOlderHistory.failed"),
+      });
+    },
+    [agentId, serverId, setInFlight, toast, t],
+  );
 
   return {
     isLoadingOlder,
