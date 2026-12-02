@@ -1,5 +1,4 @@
 import type { NotificationItem, StreamItem } from "@/types/stream";
-import { isTurnBoundary } from "./turn-membership";
 
 export interface NotificationGroup {
   count: number;
@@ -19,14 +18,13 @@ export function getNotificationGroup(
 }
 
 function matches(
-  previous: NotificationItem,
+  host: NotificationItem,
   current: StreamItem | undefined,
 ): current is NotificationItem {
   return (
     current?.kind === "notification" &&
-    current.level === previous.level &&
-    current.message.trim() === previous.message.trim() &&
-    !isTurnBoundary(previous, current)
+    current.level === host.level &&
+    current.message.trim() === host.message.trim()
   );
 }
 
@@ -71,25 +69,21 @@ export function createNotificationProjection() {
     }
 
     let index = 0;
-    function appendMatches(run: NotificationItem[], previous: NotificationItem, hostId: string) {
+    function appendMatches(run: NotificationItem[], host: NotificationItem) {
       while (true) {
         const next = items[index];
-        if (!matches(previous, next)) break;
-        rowIds.set(next.id, hostId);
+        if (!matches(host, next)) break;
+        rowIds.set(next.id, host.id);
         run.push(next);
-        previous = next;
         index += 1;
       }
     }
 
     let updatedPrecedingRow: GroupedNotificationRow | undefined;
-    if (precedingRow?.kind === "notification") {
-      const last = getNotificationGroup(precedingRow)?.items.at(-1) ?? precedingRow;
-      if (matches(last, items[0])) {
-        const run: NotificationItem[] = [];
-        appendMatches(run, last, precedingRow.id);
-        updatedPrecedingRow = group(run, precedingRow);
-      }
+    if (precedingRow?.kind === "notification" && matches(precedingRow, items[0])) {
+      const run: NotificationItem[] = [];
+      appendMatches(run, precedingRow);
+      updatedPrecedingRow = group(run, precedingRow);
     }
 
     while (index < items.length) {
@@ -97,7 +91,7 @@ export function createNotificationProjection() {
       if (item.kind === "notification") rowIds.set(item.id, item.id);
       if (item.kind === "notification" && matches(item, items[index])) {
         const run = [item];
-        appendMatches(run, item, item.id);
+        appendMatches(run, item);
         rows.push(group(run));
       } else {
         rows.push(item);

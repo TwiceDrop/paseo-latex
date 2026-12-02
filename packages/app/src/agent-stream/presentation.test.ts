@@ -177,6 +177,183 @@ describe("repeated notification presentation", () => {
     },
   );
 
+  it.each([
+    { description: "different", turnIds: ["completed", "resume-1", "resume-2"] },
+    {
+      description: "alternating missing and present",
+      turnIds: [undefined, "resume-1", undefined, "resume-2", undefined],
+    },
+    {
+      description: "alternating empty and present",
+      turnIds: ["", "resume-1", "", "resume-2", ""],
+    },
+  ])("folds consecutive warnings with $description turn IDs", ({ turnIds }) => {
+    const tail = turnIds.map((turnId, index) => ({
+      ...notification(index + 1, "warning", "Under-development features enabled: prefer_mxc"),
+      turnId,
+    }));
+    const result = createStreamPresentation()({
+      ...presentationOptions,
+      tail,
+      head: [],
+      transform: undefined,
+    });
+    const host = tail[0]!;
+    expect(result.tail.map((item) => item.id)).toEqual([host.id]);
+    expect(result.notificationGroupsByHostId.get(host.id)).toEqual({
+      count: tail.length,
+      items: tail,
+    });
+    for (const notice of tail.slice(1)) {
+      expect(result.notificationRowIds.get(notice.id)).toBe(host.id);
+      expect(result.readingRowReplacements.get(notice.id)).toBe(host.id);
+    }
+  });
+
+  it("keeps a cross-turn group visible between folded turns and preserves the reading anchor", () => {
+    const timestamp = new Date(0);
+    const first = { ...notification(1, "warning", "Retry later"), turnId: "old-turn" };
+    const second = { ...notification(2, "warning", "Retry later"), turnId: "new-turn" };
+    const third = { ...notification(3, "warning", "Retry later"), turnId: "new-turn" };
+    const previousTurn: StreamItem[] = [
+      { kind: "user_message", id: "old-prompt", text: "First", timestamp, turnId: "old-turn" },
+      { ...toolCall("old", "Bash"), turnId: "old-turn" },
+      { kind: "assistant_message", id: "old-reply", text: "Done", timestamp, turnId: "old-turn" },
+    ];
+    const nextTurn: StreamItem[] = [
+      { kind: "user_message", id: "new-prompt", text: "Next", timestamp, turnId: "new-turn" },
+      { ...toolCall("new", "Bash"), turnId: "new-turn" },
+      { kind: "assistant_message", id: "new-reply", text: "Done", timestamp, turnId: "new-turn" },
+    ];
+    const present = createStreamPresentation();
+    const anchor = createReadingAnchor();
+    const input = {
+      ...presentationOptions,
+      display: "collapseTurns" as const,
+      isTurnActive: false,
+      head: [],
+      transform: undefined,
+    };
+    const partial = present({ ...input, tail: [second, third, ...nextTurn] });
+    anchor.reconcile(0, [{ id: partial.tail[0]!.id, top: 48, height: 100 }]);
+    const tail = [...previousTurn, first, second, third, ...nextTurn];
+    const folded = present({ ...input, tail });
+    expect(folded.tail.map((item) => item.id)).toEqual([
+      "old-prompt",
+      "turn-summary:old-prompt",
+      "old-reply",
+      first.id,
+      "new-prompt",
+      "turn-summary:new-prompt",
+      "new-reply",
+    ]);
+    expect(folded.notificationGroupsByHostId.get(first.id)?.count).toBe(3);
+    expect(folded.readingRowReplacements.get(second.id)).toBe(first.id);
+    expect(folded.readingRowReplacements.get("tool-old")).toBe("old-prompt");
+    expect(folded.readingRowReplacements.get("tool-new")).toBe("new-prompt");
+    expect(anchor.getRowId(folded.readingRowReplacements)).toBe(first.id);
+    expect(
+      anchor.reconcile(
+        0,
+        [{ id: first.id, top: 248, height: 100 }],
+        false,
+        folded.readingRowReplacements,
+      ),
+    ).toBe(200);
+
+    const expanded = present({
+      ...input,
+      tail,
+      expandedTurnHostIds: new Set(["old-prompt", "new-prompt"]),
+    });
+    expect(expanded.tail.map((item) => item.id)).toEqual([
+      "old-prompt",
+      "turn-summary:old-prompt",
+      "tool-old",
+      "old-reply",
+      first.id,
+      "new-prompt",
+      "turn-summary:new-prompt",
+      "tool-new",
+      "new-reply",
+    ]);
+    expect([...expanded.turns.nestedItemIds]).toEqual(["tool-old", "tool-new"]);
+    expect(expanded.turns.hostIdByFoldedMessageId.has(first.id)).toBe(false);
+    expect(expanded.readingRowReplacements.get(third.id)).toBe(first.id);
+    expect(expanded.tail.find((item) => item.id === first.id)).toBe(
+      folded.tail.find((item) => item.id === first.id),
+    );
+  });
+
+  it("keeps a completed turn folded when a live notice extends its last warning into another turn", () => {
+    const timestamp = new Date(0);
+    const first = { ...notification(1, "warning", "Retry later"), turnId: "old-turn" };
+    const sameTurn = { ...notification(2, "warning", "Retry later"), turnId: "old-turn" };
+    const newTurn = { ...notification(3, "warning", "Retry later"), turnId: "new-turn" };
+    const tail: StreamItem[] = [
+      { kind: "user_message", id: "prompt", text: "First", timestamp, turnId: "old-turn" },
+      { ...toolCall("old", "Bash"), turnId: "old-turn" },
+      { kind: "assistant_message", id: "reply", text: "Done", timestamp, turnId: "old-turn" },
+      first,
+    ];
+    const present = createStreamPresentation();
+    const input = {
+      ...presentationOptions,
+      display: "collapseTurns" as const,
+      transform: undefined,
+      tail,
+      head: [],
+    };
+    const closed = present({ ...input, isTurnActive: false });
+    const sameTurnLive = present({ ...input, head: [sameTurn] });
+    expect(sameTurnLive.turns.summaryRowsByHostId.has("prompt")).toBe(false);
+
+    const live = present({ ...input, head: [sameTurn, newTurn] });
+    expect(live.tail.map((item) => item.id)).toEqual([
+      "prompt",
+      "turn-summary:prompt",
+      "reply",
+      first.id,
+    ]);
+    expect(live.turns.summaryRowsByHostId.get("prompt")?.tools).toEqual(
+      closed.turns.summaryRowsByHostId.get("prompt")?.tools,
+    );
+    expect(live.head).toEqual([]);
+    expect(live.readingRowReplacements.get(newTurn.id)).toBe(first.id);
+  });
+
+  it("keeps a mixed-ID group visible when missing IDs obscure the turn boundary", () => {
+    const timestamp = new Date(0);
+    const first = { ...notification(1, "warning", "Retry later"), turnId: "old-turn" };
+    const newer = { ...notification(3, "warning", "Retry later"), turnId: "new-turn" };
+    const tail: StreamItem[] = [
+      { kind: "user_message", id: "prompt", text: "First", timestamp, turnId: "old-turn" },
+      { ...toolCall("old", "Bash"), turnId: "old-turn" },
+      first,
+      notification(2, "warning", "Retry later"),
+      newer,
+      notification(4, "warning", "Retry later"),
+      { kind: "assistant_message", id: "reply", text: "Done", timestamp, turnId: "old-turn" },
+    ];
+    const result = createStreamPresentation()({
+      ...presentationOptions,
+      display: "collapseTurns",
+      isTurnActive: false,
+      transform: undefined,
+      tail,
+      head: [],
+    });
+    expect(result.tail.map((item) => item.id)).toEqual([
+      "prompt",
+      "turn-summary:prompt",
+      first.id,
+      "reply",
+    ]);
+    expect(result.notificationGroupsByHostId.get(first.id)?.count).toBe(4);
+    expect(result.turns.hostIdByFoldedMessageId.has(first.id)).toBe(false);
+    expect(result.readingRowReplacements.get(newer.id)).toBe(first.id);
+  });
+
   it("keeps different levels or messages and separated repeats in their own rows", () => {
     const tail: StreamItem[] = [
       notification(1, "warning", "Retry later"),
@@ -205,9 +382,9 @@ describe("repeated notification presentation", () => {
   });
 
   it("extends the retained host across the live boundary and completion without another row", () => {
-    const first = notification(1, "warning", "Retry later");
-    const second = notification(2, "warning", "Retry later");
-    const third = notification(3, "warning", "Retry later");
+    const first = { ...notification(1, "warning", "Retry later"), turnId: "old-turn" };
+    const second = { ...notification(2, "warning", "Retry later"), turnId: "old-turn" };
+    const third = { ...notification(3, "warning", "Retry later"), turnId: "new-turn" };
     const present = createStreamPresentation();
     const input = { ...presentationOptions, tail: [first, second], head: [], transform: undefined };
     const initial = present(input);

@@ -1,4 +1,5 @@
 import { isTurnBoundary, isTurnTrigger } from "../turn-membership";
+import { getNotificationGroup } from "../notification-groups";
 import {
   getStreamItemMessageId,
   getAssistantReply,
@@ -101,7 +102,12 @@ function summaryRow(
 }
 
 function staysVisibleWhenCollapsed(item: StreamItem): boolean {
-  return isTurnTrigger(item) || item.kind === "compaction";
+  return (
+    isTurnTrigger(item) ||
+    item.kind === "compaction" ||
+    // Missing turn IDs can bridge a boundary. Keep a mixed group visible even then.
+    getNotificationGroup(item)?.items.some((notice) => notice.turnId !== item.turnId) === true
+  );
 }
 
 function findLastReplyIndex(tail: StreamItem[], start: number, end: number): number {
@@ -182,15 +188,27 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
     output.push(...tail.slice(replyIndex, runEnd));
   };
 
+  let previous: StreamItem | null = null;
+  let afterCrossTurnGroup = false;
   for (let index = 0; index < tail.length; index += 1) {
+    const row = tail[index]!;
+    const notices = getNotificationGroup(row)?.items;
+    const crossesTurnBoundary =
+      notices?.some((notice, offset) => isTurnBoundary(notices[offset - 1] ?? null, notice)) ===
+      true;
+    // The shared notice row lands between turns. A prompt just after it can host
+    // its own summary even when the final notice already carries that prompt's turn ID.
     if (
-      !(index === 0 && isTurnTrigger(tail[index]!)) &&
-      !isTurnBoundary(tail[index - 1] ?? null, tail[index] ?? null)
-    )
-      continue;
-    flushRun(index);
-    output.push(tail[index]!);
-    runStart = index + 1;
+      crossesTurnBoundary ||
+      isTurnBoundary(previous, row) ||
+      ((previous === null || afterCrossTurnGroup) && isTurnTrigger(row))
+    ) {
+      flushRun(index);
+      output.push(row);
+      runStart = index + 1;
+    }
+    previous = notices?.at(-1) ?? row;
+    afterCrossTurnGroup = crossesTurnBoundary;
   }
   flushRun(tail.length);
 

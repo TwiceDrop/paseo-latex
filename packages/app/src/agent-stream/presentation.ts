@@ -21,6 +21,7 @@ import { collapseTurns, type TurnCollapse } from "./turn-collapse/model";
 import type { ReadingRowReplacements } from "./reading-anchor";
 import {
   createNotificationProjection,
+  getNotificationGroup,
   type NotificationGroup,
   type NotificationRowIds,
 } from "./notification-groups";
@@ -67,6 +68,24 @@ const NO_COLLAPSED_TURNS: StreamPresentation["turns"] = collapseTurns({
   getGroupedCalls: () => undefined,
   previousSummaryRowsByHostId: new Map(),
 });
+
+function isLatestRetainedTurnOpen(
+  projection: ToolCallDetailProjection,
+  input: PresentationInput,
+  hasLiveNoticeExtension: boolean,
+): boolean {
+  const lastRow = projection.tail.at(-1);
+  const last = lastRow ? (getNotificationGroup(lastRow)?.items.at(-1) ?? lastRow) : null;
+  // A live notice absorbed into the last retained row still provides evidence of an open turn.
+  const first = projection.head[0] ?? (hasLiveNoticeExtension ? last : null);
+  const activeTurnIsAnother = Boolean(
+    input.activeTurnId && last?.turnId && input.activeTurnId !== last.turnId,
+  );
+  // A run that has not opened yet carries no ID and belongs to the next turn.
+  return first
+    ? !isTurnBoundary(last, first) && !activeTurnIsAnother
+    : input.isTurnActive && (last?.turnId === undefined || input.activeTurnId === last.turnId);
+}
 
 /** Source messages reach plugins before display projection. */
 export function createStreamPresentation() {
@@ -141,23 +160,14 @@ export function createStreamPresentation() {
   function collapse(
     projection: ToolCallDetailProjection,
     input: PresentationInput,
-    firstLiveRow: StreamItem | null,
+    hasLiveNoticeExtension: boolean,
   ): ToolCallDetailProjection & Pick<StreamPresentation, "turns"> {
     if (input.display !== "collapseTurns") {
       return { ...projection, turns: NO_COLLAPSED_TURNS };
     }
     // Live text updates reach the head only, so the folded history is reused until the
     // retained rows, the latest turn's liveness, or the reader's expanded turns change.
-    const last = projection.tail.at(-1) ?? null;
-    const first = firstLiveRow ?? projection.head[0] ?? null;
-    const activeTurnIsAnother = Boolean(
-      input.activeTurnId && last?.turnId && input.activeTurnId !== last.turnId,
-    );
-    // Without head rows, the latest retained turn is live only while the active run is that
-    // turn. A run that has not opened yet carries no id and belongs to the next turn.
-    const isLatestTurnOpen = first
-      ? !isTurnBoundary(last, first) && !activeTurnIsAnother
-      : input.isTurnActive && (last?.turnId === undefined || input.activeTurnId === last.turnId);
+    const isLatestTurnOpen = isLatestRetainedTurnOpen(projection, input, hasLiveNoticeExtension);
     if (
       !collapsed ||
       collapsedSource !== projection.tail ||
@@ -232,8 +242,7 @@ export function createStreamPresentation() {
       isTurnActive: input.isTurnActive,
     });
     const updatedLast = liveNotifications.updatedPrecedingRow;
-    const result = collapse(projection, input, updatedLast ? (head[0] ?? null) : null);
-    let tail = result.tail;
+    const { tail } = projection;
     if (updatedLast && tail.at(-1)?.id === updatedLast.id) {
       if (boundaryTail?.source !== tail || boundaryTail.last !== updatedLast) {
         boundaryTail = {
@@ -242,10 +251,16 @@ export function createStreamPresentation() {
           rows: [...tail.slice(0, -1), updatedLast],
         };
       }
-      tail = boundaryTail.rows;
     } else {
       boundaryTail = undefined;
     }
+    // Fold after the live notices extend their retained row so their turn boundaries
+    // also take effect while the latest turn is streaming.
+    const result = collapse(
+      boundaryTail ? { ...projection, tail: boundaryTail.rows } : projection,
+      input,
+      boundaryTail !== undefined,
+    );
     // Only the trailing retained group can absorb head rows. Reuse the retained
     // index across streaming updates rather than walking the full history again.
     const last = projection.tail.at(-1);
@@ -259,7 +274,6 @@ export function createStreamPresentation() {
     };
     return {
       ...result,
-      tail,
       notificationGroupsByHostId: {
         get: (id) =>
           liveNotifications.groupsByHostId.get(id) ?? retainedNotifications.groupsByHostId.get(id),

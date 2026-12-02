@@ -23,22 +23,28 @@ function message(seq: number, text = "target"): StreamItem {
   };
 }
 
-it("finds a loaded repeated notification once between host search hits", async () => {
+it("finds a repeated notification spanning turns once between host search hits", async () => {
   const notice: NotificationItem = {
     kind: "notification",
     sourceType: "notification",
     id: "notice-2",
     message: "Retry after\nconnection [closed]",
     level: "warning",
+    turnId: "first-turn",
     timestamp: new Date(0),
     timelineCursor: { epoch: "epoch", seq: 2 },
   };
-  const repeated = { ...notice, id: "notice-3", timelineCursor: { epoch: "epoch", seq: 3 } };
+  const repeated = {
+    ...notice,
+    id: "notice-3",
+    turnId: "second-turn",
+    timelineCursor: { epoch: "epoch", seq: 3 },
+  };
   const items = [message(1), notice, repeated, message(4)];
   const presentation = createStreamPresentation()({
     tail: items,
     head: [],
-    display: "full",
+    display: "collapseTurns",
     expandedTurnHostIds: new Set(),
     isTurnActive: false,
     transform: undefined,
