@@ -203,14 +203,14 @@ async function connected() {
   return { ...h, stop };
 }
 
-it("applies a device block across catalog changes while another client uses the same Host plugin", async () => {
+it("installs only allowed plugins across catalog changes and applies local choices offline", async () => {
   const latex = harness();
   const other = harness();
   const host = latex.client;
   const device = createDeviceCatalog("host", latex.registry);
   const otherPlugin = { ...catalog("unrelated")[0]!, id: "other-plugin" };
   host.catalog.push(otherPlugin);
-  device.setBlocked(["reports"]);
+  device.setAllowed(["other-plugin"]);
   const stop = latex.sync({ registry: device.registry });
   other.sync({ client: host });
   await expect.poll(() => latex.registry.getCatalogStatus("host")).toBe("ready");
@@ -227,18 +227,19 @@ it("applies a device block across catalog changes while another client uses the 
   await expect.poll(() => latex.registry.getCatalogStatus("host")).toBe("ready");
   expect(latex.evaluations()).toBe(1);
   stop();
-  device.setBlocked([]);
+  device.setAllowed(["reports", "other-plugin"]);
   const restored = latex.registry.getSnapshot();
   const reports = restored.find((entry) => entry.id === "reports");
   expect(reports?.clientBundle).toBe(host.catalog[0]?.clientBundle);
   expect(restored.find((entry) => entry.id === preserved.id)?.lifetime).toBe(preserved.lifetime);
-  device.setBlocked(["reports"]);
+  device.setAllowed(["other-plugin"]);
   expect(latex.registry.getSnapshot().map((entry) => entry.id)).toEqual([preserved.id]);
   expect(reports?.lifetime.signal.aborted).toBe(true);
   expect(otherReports()?.lifetime.signal.aborted).toBe(false);
 
-  device.registry.removeHost("host");
-  device.setBlocked([]);
+  device.setAllowed([]);
+  expect(preserved.lifetime.signal.aborted).toBe(true);
+  device.setAllowed(["reports", "other-plugin"]);
   expect(latex.registry.getSnapshot()).toEqual([]);
 });
 

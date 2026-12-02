@@ -2,8 +2,11 @@
 export const pluginGallery = {
   en: {
     device: {
-      block: "Block on this device",
-      hint: "Applies to this plugin’s client features when connected to this Host. The Host and other devices keep their settings.",
+      allow: "Allow on this device",
+      allowed: "Allowed on this device",
+      hint: "Run this plugin’s client features on this device when enabled on this Host.",
+      instructions:
+        "Client plugins are off on this device by default. Open a plugin to allow it here. The switches in this list control the Host.",
       blocked: "Blocked on this device",
     },
     tabs: { installed: "Installed", installedCount: "Installed · {{count}}", browse: "Browse" },
@@ -66,8 +69,11 @@ export const pluginGallery = {
   },
   ar: {
     device: {
-      block: "حظر على هذا الجهاز",
-      hint: "ينطبق على ميزات الإضافة في التطبيق عند الاتصال بهذا المضيف. يحتفظ المضيف والأجهزة الأخرى بإعداداتها.",
+      allow: "السماح على هذا الجهاز",
+      allowed: "مسموح على هذا الجهاز",
+      hint: "تشغيل ميزات الإضافة على هذا الجهاز عند تفعيلها على المضيف.",
+      instructions:
+        "إضافات العميل معطّلة افتراضيًا على هذا الجهاز. افتح الإضافة للسماح بها هنا. تتحكم مفاتيح القائمة في المضيف.",
       blocked: "محظورة على هذا الجهاز",
     },
     tabs: { installed: "المثبّتة", installedCount: "المثبّتة · {{count}}", browse: "تصفّح" },
@@ -130,8 +136,11 @@ export const pluginGallery = {
   },
   es: {
     device: {
-      block: "Bloquear en este dispositivo",
-      hint: "Se aplica a las funciones del complemento en la aplicación al conectarse a este host. El host y los demás dispositivos conservan sus ajustes.",
+      allow: "Permitir en este dispositivo",
+      allowed: "Permitido en este dispositivo",
+      hint: "Ejecuta las funciones de cliente de este complemento en este dispositivo cuando esté activo en el host.",
+      instructions:
+        "Los complementos de cliente están desactivados por defecto. Abre un complemento para permitirlo en este dispositivo. Los interruptores de la lista controlan el host.",
       blocked: "Bloqueado en este dispositivo",
     },
     tabs: { installed: "Instalados", installedCount: "Instalados · {{count}}", browse: "Explorar" },
@@ -194,8 +203,11 @@ export const pluginGallery = {
   },
   fr: {
     device: {
-      block: "Bloquer sur cet appareil",
-      hint: "Ce réglage concerne les fonctions du plugin dans l’application connectée à cet hôte. L’hôte et les autres appareils conservent leurs réglages.",
+      allow: "Autoriser sur cet appareil",
+      allowed: "Autorisé sur cet appareil",
+      hint: "Exécuter les fonctions clientes de ce plugin sur cet appareil quand il est activé sur cet hôte.",
+      instructions:
+        "Les plugins clients sont désactivés par défaut sur cet appareil. Ouvrez un plugin pour l’autoriser ici. Les interrupteurs de la liste contrôlent l’hôte.",
       blocked: "Bloqué sur cet appareil",
     },
     tabs: { installed: "Installés", installedCount: "Installés · {{count}}", browse: "Parcourir" },
@@ -262,8 +274,11 @@ export const pluginGallery = {
   },
   ja: {
     device: {
-      block: "この端末でブロック",
-      hint: "このホストへの接続時に、このアプリ内で動作するプラグイン機能をブロックします。ホストや他の端末の設定は保持されます。",
+      allow: "この端末で許可",
+      allowed: "この端末で許可済み",
+      hint: "このホストで有効なときに、この端末でプラグインのクライアント機能を実行します。",
+      instructions:
+        "この端末ではクライアントプラグインは既定で無効です。プラグインを開いて個別に許可できます。一覧のスイッチはホスト側の設定です。",
       blocked: "この端末でブロック中",
     },
     tabs: {
@@ -339,8 +354,11 @@ export const pluginGallery = {
   },
   ko: {
     device: {
-      block: "이 기기에서 차단",
-      hint: "이 호스트에 연결할 때 앱에서 실행되는 플러그인 기능을 차단합니다. 호스트와 다른 기기의 설정은 유지됩니다.",
+      allow: "이 기기에서 허용",
+      allowed: "이 기기에서 허용됨",
+      hint: "이 호스트에서 활성화된 플러그인의 클라이언트 기능을 이 기기에서 실행합니다.",
+      instructions:
+        "이 기기에서는 클라이언트 플러그인이 기본적으로 꺼져 있습니다. 허용하려면 플러그인 상세 화면을 여세요. 목록의 스위치는 호스트 설정을 변경합니다.",
       blocked: "이 기기에서 차단됨",
     },
     tabs: { installed: "설치됨", installedCount: "설치됨 · {{count}}", browse: "찾아보기" },
@@ -403,8 +421,11 @@ export const pluginGallery = {
   },
   "pt-BR": {
     device: {
-      block: "Bloquear neste dispositivo",
-      hint: "Aplica-se aos recursos do plugin no aplicativo ao se conectar a este host. O host e os outros dispositivos mantêm suas configurações.",
+      allow: "Permitir neste dispositivo",
+      allowed: "Permitido neste dispositivo",
+      hint: "Executa os recursos de cliente deste plugin neste dispositivo quando estiver ativo no host.",
+      instructions:
+        "Os plugins de cliente ficam desativados por padrão neste dispositivo. Abra um plugin para permiti-lo aqui. Os interruptores da lista controlam o host.",
       blocked: "Bloqueado neste dispositivo",
     },
     tabs: { installed: "Instalados", installedCount: "Instalados · {{count}}", browse: "Explorar" },
@@ -467,8 +488,11 @@ export const pluginGallery = {
   },
   ru: {
     device: {
-      block: "Блокировать на этом устройстве",
-      hint: "Действует на функции плагина в приложении при подключении к этому хосту. Настройки хоста и других устройств сохраняются.",
+      allow: "Разрешить на этом устройстве",
+      allowed: "Разрешён на этом устройстве",
+      hint: "Запускать клиентские функции плагина на этом устройстве, когда он включён на этом хосте.",
+      instructions:
+        "Клиентские плагины по умолчанию отключены на этом устройстве. Откройте плагин, чтобы разрешить его здесь. Переключатели в списке управляют настройками хоста.",
       blocked: "Заблокирован на этом устройстве",
     },
     tabs: {
@@ -539,8 +563,11 @@ export const pluginGallery = {
   },
   "zh-CN": {
     device: {
-      block: "仅在本机屏蔽",
-      hint: "连接此 Host 时，LaTeX 版会跳过这个插件的客户端功能。Host 和其他设备继续使用各自的设置。",
+      allow: "允许在本机运行",
+      allowed: "已在本机放行",
+      hint: "此 Host 启用插件后，允许它在这台设备上运行客户端功能。",
+      instructions:
+        "本机默认关闭所有 Host 推送的客户端插件。点开插件详情可单独放行。列表中的开关控制 Host 上的启用状态。",
       blocked: "已在本机屏蔽",
     },
     tabs: { installed: "已安装", installedCount: "已安装 · {{count}}", browse: "浏览" },

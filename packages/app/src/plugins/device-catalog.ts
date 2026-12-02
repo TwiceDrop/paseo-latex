@@ -8,12 +8,12 @@ type Install = Parameters<Registry["installCatalog"]>;
 
 /** Retain the last Host catalog so a device preference takes effect even while disconnected. */
 export function createDeviceCatalog(serverId: string, registry: Registry) {
-  let blocked = new Set<string>();
+  let allowed = new Set<string>();
   let latest: { catalog: Install[1]; options: Omit<Install[2], "replacePluginId"> } | undefined;
   function install(catalog: Install[1], options: Install[2]) {
     return registry.installCatalog(
       serverId,
-      catalog.filter((plugin) => !blocked.has(plugin.id)),
+      catalog.filter((plugin) => allowed.has(plugin.id)),
       options,
     );
   }
@@ -31,9 +31,14 @@ export function createDeviceCatalog(serverId: string, registry: Registry) {
   };
   return {
     registry: filtered,
-    setBlocked(ids: readonly string[]) {
-      if (ids.length === blocked.size && ids.every((id) => blocked.has(id))) return;
-      blocked = new Set(ids);
+    setAllowed(ids: readonly string[]) {
+      if (ids.length === 0) {
+        allowed.clear();
+        filtered.removeHost(serverId);
+        return;
+      }
+      if (ids.length === allowed.size && ids.every((id) => allowed.has(id))) return;
+      allowed = new Set(ids);
       if (latest) install(latest.catalog, latest.options);
     },
   };

@@ -1,15 +1,16 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { Platform } from "react-native";
+import { isWeb } from "@/constants/platform";
 import { useFetchQuery } from "@/data/query";
 import { isLatexBuild } from "@/updates/latex-distribution";
 
-const queryKey = (serverId: string) => ["latex-device-blocked-plugins", serverId] as const;
+const queryKey = (serverId: string) => ["latex-device-allowed-plugins", serverId] as const;
+// Old block-list entries never grant permission to run a plugin.
 const storagePrefix = (serverId: string) =>
-  `@paseo-latex:blocked-plugin:${encodeURIComponent(serverId)}/`;
+  `@paseo-latex:allowed-plugin:${encodeURIComponent(serverId)}/`;
 
-export function useDevicePluginBlocks(serverId: string) {
+export function useAllowedDevicePlugins(serverId: string) {
   const prefix = storagePrefix(serverId);
   return useFetchQuery({
     queryKey: queryKey(serverId),
@@ -28,7 +29,7 @@ export function useDevicePluginBlocks(serverId: string) {
 export function useSyncDevicePluginWindows(serverId: string) {
   const client = useQueryClient();
   useEffect(() => {
-    if (!isLatexBuild || Platform.OS !== "web" || typeof window === "undefined") return;
+    if (!isLatexBuild || !isWeb || typeof window === "undefined") return;
     const prefix = storagePrefix(serverId);
     function changed(event: StorageEvent) {
       if (
@@ -43,14 +44,14 @@ export function useSyncDevicePluginWindows(serverId: string) {
   }, [client, serverId]);
 }
 
-export function useSetDevicePluginBlock(serverId: string, pluginId: string) {
+export function useSetDevicePluginAllowed(serverId: string, pluginId: string) {
   const client = useQueryClient();
   return useMutation({
     networkMode: "always",
     scope: { id: storagePrefix(serverId) + pluginId },
-    mutationFn: async (blocked: boolean) => {
+    mutationFn: async (allowed: boolean) => {
       const key = storagePrefix(serverId) + pluginId;
-      if (blocked) await AsyncStorage.setItem(key, "1");
+      if (allowed) await AsyncStorage.setItem(key, "1");
       else await AsyncStorage.removeItem(key);
     },
     onSuccess: () => client.invalidateQueries({ queryKey: queryKey(serverId) }),

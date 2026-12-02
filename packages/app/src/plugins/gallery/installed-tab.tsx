@@ -14,7 +14,7 @@ import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/contexts/toast-api-context";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { isLatexBuild } from "@/updates/latex-distribution";
-import { useDevicePluginBlocks } from "../device-blocks";
+import { useAllowedDevicePlugins } from "../device-blocks";
 import { usePluginEvaluationError } from "@/plugins/registry";
 import { pluginDisplayName } from "@/plugins/plugin-list";
 import { settingsStyles } from "@/styles/settings";
@@ -119,25 +119,19 @@ function UpdateRow({
   );
 }
 
-function DeviceBlockBadge({ serverId, pluginId }: { serverId: string; pluginId: string }) {
-  const { t } = useTranslation();
-  const { data } = useDevicePluginBlocks(serverId);
-  return data?.includes(pluginId) ? (
-    <StatusBadge label={t("settings.plugins.gallery.device.blocked")} variant="muted" size="xs" />
-  ) : null;
-}
-
 function InstalledRow({
   serverId,
   plugin,
   listing,
   pending,
+  allowedOnDevice,
   onToggle,
 }: {
   serverId: string;
   plugin: PluginListItem;
   listing?: PluginListing;
   pending: boolean;
+  allowedOnDevice?: boolean;
   onToggle(plugin: PluginListItem, enabled: boolean): void;
 }) {
   const { t } = useTranslation();
@@ -152,8 +146,19 @@ function InstalledRow({
   const badge = useMemo(() => {
     if (failed)
       return <StatusBadge label={t("settings.plugins.status.failed")} variant="error" size="xs" />;
-    return isLatexBuild ? <DeviceBlockBadge serverId={serverId} pluginId={plugin.id} /> : null;
-  }, [failed, plugin.id, serverId, t]);
+    if (allowedOnDevice === undefined) return null;
+    return (
+      <StatusBadge
+        label={t(
+          allowedOnDevice
+            ? "settings.plugins.gallery.device.allowed"
+            : "settings.plugins.gallery.device.blocked",
+        )}
+        variant="muted"
+        size="xs"
+      />
+    );
+  }, [failed, allowedOnDevice, t]);
   return (
     <PluginRow
       name={name}
@@ -194,6 +199,7 @@ export function InstalledTab({
   onBrowse(): void;
 }) {
   const { t } = useTranslation();
+  const permissions = useAllowedDevicePlugins(serverId);
   const actions = usePluginActions(serverId);
   const updates = usePluginUpdates(serverId);
   const update = useUpdate(serverId);
@@ -246,7 +252,10 @@ export function InstalledTab({
           </SettingsCard>
         </SettingsSection>
       ) : null}
-      <SettingsSection title={t("settings.plugins.gallery.sections.installed")}>
+      <SettingsSection
+        title={t("settings.plugins.gallery.sections.installed")}
+        info={isLatexBuild ? t("settings.plugins.gallery.device.instructions") : undefined}
+      >
         <SettingsCard testID="plugin-installed-list">
           {shown.length ? (
             shown.map((plugin) => (
@@ -256,6 +265,11 @@ export function InstalledTab({
                 plugin={plugin}
                 listing={listingOf(plugin)}
                 pending={actions.pending?.pluginId === plugin.id}
+                allowedOnDevice={
+                  isLatexBuild && permissions.isSuccess
+                    ? permissions.data.includes(plugin.id)
+                    : undefined
+                }
                 onToggle={toggle}
               />
             ))

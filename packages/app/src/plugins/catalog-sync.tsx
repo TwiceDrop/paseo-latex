@@ -8,7 +8,7 @@ import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { isLatexBuild } from "@/updates/latex-distribution";
 import { pluginRegistry } from "./registry";
 import { syncPluginCatalog } from "./catalog-sync-model";
-import { useDevicePluginBlocks, useSyncDevicePluginWindows } from "./device-blocks";
+import { useAllowedDevicePlugins, useSyncDevicePluginWindows } from "./device-blocks";
 import { createDeviceCatalog } from "./device-catalog";
 
 export function PluginCatalogSync({
@@ -27,17 +27,19 @@ export function PluginCatalogSync({
     [serverId],
   );
   useSyncDevicePluginWindows(serverId);
-  const { data: blocked, isError } = useDevicePluginBlocks(serverId);
+  const permissions = useAllowedDevicePlugins(serverId);
+  const allowed = permissions.isSuccess ? permissions.data : undefined;
   const registry = device?.registry ?? pluginRegistry;
-  const ready = !device || blocked !== undefined;
+  const enabled = !device || Boolean(allowed?.length);
   useEffect(() => {
-    if (blocked) device?.setBlocked(blocked);
-  }, [blocked, device]);
-  useEffect(() => {
-    if (!ready && supported && audio) {
-      registry.setCatalogStatus(serverId, isError ? "error" : "loading");
-      return;
+    if (!device) return;
+    device.setAllowed(allowed ?? []);
+    if (!enabled && !permissions.isPending) {
+      registry.setCatalogStatus(serverId, permissions.isError ? "error" : "ready");
     }
+  }, [allowed, device, enabled, permissions.isError, permissions.isPending, registry, serverId]);
+  useEffect(() => {
+    if (!enabled) return;
     return syncPluginCatalog({
       serverId,
       client,
@@ -49,7 +51,7 @@ export function PluginCatalogSync({
         void queryClient.invalidateQueries({ queryKey: pluginListQueryKey(serverId) });
       },
     });
-  }, [audio, client, connected, serverId, supported, registry, ready, isError, queryClient]);
+  }, [audio, client, connected, serverId, supported, registry, enabled, queryClient]);
   useEffect(() => () => registry.removeHost(serverId), [registry, serverId]);
   return null;
 }

@@ -1,6 +1,11 @@
 /**
  * @vitest-environment jsdom
  */
+import { renderHook } from "@testing-library/react";
+import type { StreamItem } from "@/types/stream";
+import * as freeze from "../freeze";
+import { useInstalledTimelineTransform } from "./index";
+import { projectPluginTimelineItems } from "./projection";
 import appPackage from "../../../package.json";
 import { DaemonClient, type DaemonTransport } from "@getpaseo/client/internal/daemon-client";
 import React, { act, StrictMode } from "react";
@@ -117,6 +122,62 @@ afterEach(() => {
   selectedHost.client = null;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("skips projection without local transformers and freezes only matching source types", () => {
+  const { result, rerender, unmount } = renderHook(
+    (host: string) => useInstalledTimelineTransform(host),
+    { initialProps: "host-1" },
+  );
+  const items: StreamItem[] = [
+    { id: "first", kind: "assistant_message", text: "Hello", timestamp: new Date(0) },
+  ];
+  const clone = vi.spyOn(freeze, "cloneAndFreeze");
+  const options = { client: daemonClient, audio };
+  const requirements = { paseo: `>=${appPackage.version}` };
+  expect(result.current).toBeUndefined();
+  expect(projectPluginTimelineItems(items, result.current)).toBe(items);
+
+  act(() => {
+    pluginRegistry.installCatalog(
+      "host-1",
+      [{ id: "viewer", clientBundle: bundle, requirements }],
+      options,
+    );
+  });
+  expect(result.current).toBeUndefined();
+  expect(projectPluginTimelineItems(items, result.current)).toBe(items);
+
+  act(() => {
+    pluginRegistry.installCatalog(
+      "host-1",
+      [
+        {
+          id: "thoughts",
+          requirements,
+          clientBundle: `(function() { return { default: function(plugin) {
+        plugin.addTimelineTransformer({ id: "hide", query: { itemType: "reasoning" }, transform: () => ({ items: [] }) });
+        return () => {};
+      } }; })`,
+        },
+      ],
+      options,
+    );
+  });
+  expect(result.current).toBeDefined();
+  expect(projectPluginTimelineItems(items, result.current)).toBe(items);
+  expect(clone).not.toHaveBeenCalled();
+  expect(
+    projectPluginTimelineItems(
+      [{ id: "second", kind: "thought", text: "Think", status: "loading", timestamp: new Date(0) }],
+      result.current,
+    ),
+  ).toEqual([]);
+  expect(clone).toHaveBeenCalledOnce();
+
+  rerender("another-host");
+  expect(result.current).toBeUndefined();
+  unmount();
 });
 
 describe("PluginTimelineItemView", () => {

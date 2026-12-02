@@ -17,9 +17,10 @@ export interface TimelineItemTransformInput {
   sourceId: string;
 }
 
-export type TimelineItemTransform = (
-  input: TimelineItemTransformInput,
-) => InstalledPluginTimelineItem[] | undefined;
+export interface TimelineItemTransform {
+  (input: TimelineItemTransformInput): InstalledPluginTimelineItem[] | undefined;
+  readonly itemTypes?: ReadonlySet<AgentTimelineItem["type"]>;
+}
 
 function isTimelineData(value: unknown, ancestors: Set<object>): value is PluginTimelineData {
   if (value === null || typeof value === "string" || typeof value === "boolean") {

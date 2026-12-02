@@ -20,12 +20,16 @@
       "paths": [
         "packages/app/src/plugins/device-",
         "packages/app/src/plugins/catalog-sync",
+        "packages/app/src/plugins/command-center/registration",
+        "packages/app/src/plugins/registry-hooks.test",
+        "packages/app/src/plugins/timeline/",
+        "packages/app/src/i18n/resources/plugin-gallery",
         "packages/app/src/plugins/gallery/device-block-section",
         "packages/app/src/plugins/gallery/installed-tab",
         "packages/app/src/plugins/gallery/plugin-page",
         "packages/app/e2e/browser/plugin-management"
       ],
-      "contract": "Persist per-Host plugin blocks on this LaTeX client, apply before bundle evaluation, and keep Host configuration independent."
+      "contract": "Only sync a Host catalog after local opt-in, evaluate allowed client plugins, and skip command and timeline work when no relevant plugins are installed."
     },
     {
       "id": "documents",

@@ -401,7 +401,7 @@ async function installFailedPlugin(
   await client.reloadPlugin("failed-preview-plugin");
 }
 
-test("blocks a plugin on this LaTeX device across reloads and restores it without changing the Host", async ({
+test("allows a Host plugin on this LaTeX device across reloads and revokes it locally", async ({
   page,
   pluginEnvironment: { client, directory },
 }) => {
@@ -417,6 +417,7 @@ test("blocks a plugin on this LaTeX device across reloads and restores it withou
     path.join(source, "index.client.tsx"),
     `export default function contribute() {
     const storage = globalThis.sessionStorage;
+    storage.removeItem("device-example-stopped");
     storage.setItem("device-example-starts", String(Number(storage.getItem("device-example-starts")) + 1));
     return () => storage.setItem("device-example-stopped", "yes");
   }`,
@@ -426,10 +427,21 @@ test("blocks a plugin on this LaTeX device across reloads and restores it withou
   await gotoAppShell(page);
   await openPluginPageFromSettings(page, id);
   const starts = () => page.evaluate(() => sessionStorage.getItem("device-example-starts"));
+  const allow = page.getByRole("switch", { name: "Allow on this device", exact: true });
+  await expect(allow).toBeEnabled();
+  await expect(allow).not.toBeChecked();
+  expect(await starts()).toBeNull();
+  await allow.click();
+  await expect(allow).toBeChecked();
   await expect.poll(starts).toBe("1");
-  const block = page.getByRole("switch", { name: "Block on this device", exact: true });
-  await block.click();
-  await expect(block).toBeChecked();
+
+  const catalog = observePluginCatalog(page);
+  await page.reload();
+  await catalog.waitForInitialFetch();
+  await expect(allow).toBeChecked();
+  await expect.poll(starts).toBe("2");
+  await allow.click();
+  await expect(allow).not.toBeChecked();
   await expect
     .poll(() => page.evaluate(() => sessionStorage.getItem("device-example-stopped")))
     .toBe("yes");
@@ -441,15 +453,11 @@ test("blocks a plugin on this LaTeX device across reloads and restores it withou
   expect(hostPlugin).toBeDefined();
   expect(hostPlugin?.enabled).not.toBe(false);
 
-  const catalog = observePluginCatalog(page);
   await page.reload();
-  await catalog.waitForInitialFetch();
   await openPluginPage(page, id);
-  await expect(block).toBeChecked();
-  expect(await starts()).toBe("1");
-  await block.click();
-  await expect(block).not.toBeChecked();
-  await expect.poll(starts).toBe("2");
+  await expect(allow).toBeEnabled();
+  await expect(allow).not.toBeChecked();
+  expect(await starts()).toBe("2");
 });
 
 test("installs, reloads, recovers, disables, and removes a trusted local plugin", async ({
