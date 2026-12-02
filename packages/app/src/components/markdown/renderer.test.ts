@@ -10,11 +10,13 @@ import { markInlineImages } from "react-native-enriched-markdown/src/web/utils";
 import type { ASTNode } from "react-native-enriched-markdown/src/web/types";
 import { QueryClient } from "@tanstack/react-query";
 import { decodeMarkdownImage, getMarkdownImageStatus } from "./image-decoding";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { darkTheme, lightTheme } from "@/styles/theme";
 import { createMarkdownStyles } from "./styles";
 import { isRecognizedLink, prepareMarkdownSource, PENDING_MARKDOWN_IMAGE } from "./source";
 import { normalizeMarkdownHtml } from "./html";
+
+vi.mock("mdast-util-from-markdown", { spy: true });
 
 it("recognizes complete known commands in inline code", () => {
   const names = new Set(["code-review", "review:fast"]);
@@ -694,6 +696,13 @@ it.each(['""', "''", "()"])("preserves an authored empty link title: %s", (title
 });
 
 describe("shared Markdown theme colours", () => {
+  it("reuses the style tree for a theme and keeps density and muted variants distinct", () => {
+    const style = createMarkdownStyles(darkTheme, { blockGap: 16 });
+    expect(createMarkdownStyles(darkTheme, { blockGap: 16, muted: false })).toBe(style);
+    expect(createMarkdownStyles(darkTheme, { blockGap: 12 })).not.toBe(style);
+    expect(createMarkdownStyles(darkTheme, { blockGap: 16, muted: true })).not.toBe(style);
+    expect(createMarkdownStyles(lightTheme, { blockGap: 16 })).not.toBe(style);
+  });
   it.each([
     ["dark", darkTheme],
     ["light", lightTheme],
@@ -762,6 +771,22 @@ it.each([darkTheme, lightTheme])("supplies the theme selection colour to the ren
 });
 
 describe("GitHub comment HTML normalization", () => {
+  it("skips HTML AST work for inequalities, generics and angle autolinks", () => {
+    const parse = vi.mocked(fromMarkdown);
+    parse.mockClear();
+    const source = "a < b, Promise<void>, <https://example.test> and <user@example.test>";
+    expect(normalizeMarkdownHtml(source)).toBe(source);
+    expect(parse).not.toHaveBeenCalled();
+  });
+
+  it("parses only once when the only candidate is protected by code", () => {
+    const parse = vi.mocked(fromMarkdown);
+    parse.mockClear();
+    const source = '```html\n<img src="literal.png">\n```';
+    expect(normalizeMarkdownHtml(source)).toBe(source);
+    expect(parse).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     [
       '<img alt="P1" src="https://example.com/p1.svg" align="top">',
@@ -778,6 +803,7 @@ describe("GitHub comment HTML normalization", () => {
       "**Review details**\n\nBody **stays**.",
     ],
     ["Before<!-- private -->After", "BeforeAfter"],
+    ["Promise<void> and <b>bold</b>", "Promise<void> and **bold**"],
     [
       "<details><summary><h3>Important Files Changed</h3></summary>Body</details>",
       "**Important Files Changed**\n\nBody",

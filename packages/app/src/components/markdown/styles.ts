@@ -5,13 +5,34 @@ import { isWeb } from "@/constants/platform";
 // iOS Safari needs the prefix to override the gesture host's selection suppression.
 const WEB_CONTAINER = { userSelect: "text", WebkitUserSelect: "text" } as const;
 
+interface MarkdownStyleOptions {
+  compact?: boolean;
+  muted?: boolean;
+  blockGap: number;
+}
+const stylesByTheme = new WeakMap<Theme, Map<string, ReturnType<typeof buildMarkdownStyles>>>();
+
 export function createMarkdownStyles(
   theme: Theme,
-  {
-    compact = false,
-    muted = false,
-    blockGap,
-  }: { compact?: boolean; muted?: boolean; blockGap: number },
+  { compact = false, muted = false, blockGap }: MarkdownStyleOptions,
+) {
+  let variants = stylesByTheme.get(theme);
+  if (!variants) {
+    variants = new Map();
+    stylesByTheme.set(theme, variants);
+  }
+  const key = `${compact}:${muted}:${blockGap}`;
+  let styles = variants.get(key);
+  if (!styles) {
+    styles = buildMarkdownStyles(theme, { compact, muted, blockGap });
+    variants.set(key, styles);
+  }
+  return styles;
+}
+
+function buildMarkdownStyles(
+  theme: Theme,
+  { compact, muted, blockGap }: Required<MarkdownStyleOptions>,
 ): { markdownStyle: MarkdownStyle; selectionColor: string; containerStyle?: typeof WEB_CONTAINER } {
   const fontSize = compact ? theme.fontSize.base : theme.fontSize.content;
   // Every block is followed by the same gap; the library drops it after the last block.

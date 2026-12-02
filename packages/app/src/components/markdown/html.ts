@@ -4,7 +4,9 @@ import { decodeString } from "micromark-util-decode-string";
 import type { Nodes } from "mdast";
 
 const ATTRIBUTE = String.raw`\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>\x60]+|'[^']*'|"[^"]*"))?`;
-const TAG = String.raw`<(?:[A-Za-z][A-Za-z0-9-]*(?:${ATTRIBUTE})*\s*\/?|\/[A-Za-z][A-Za-z0-9-]*\s*)>`;
+// `<void>` is commonly used in TypeScript generics and is not an HTML tag.
+const HTML_CANDIDATE = /<(?:!--|(?!void>)[/]?[a-z][a-z0-9-]*(?=[\t\n\f\r />]))/i;
+const TAG = String.raw`<(?!void>)(?:[A-Za-z][A-Za-z0-9-]*(?:${ATTRIBUTE})*\s*\/?|\/[A-Za-z][A-Za-z0-9-]*\s*)>`;
 const HTML = new RegExp(
   String.raw`(?<!\\)(?:<!--[\s\S]*?-->|<code\b[^>]*>[\s\S]*?<\/code\s*>|<summary\b[^>]*>[\s\S]*?<\/summary\s*>|${TAG})`,
   "gi",
@@ -32,7 +34,7 @@ const EMPHASIS: Readonly<Record<string, string>> = { b: "**", strong: "**", i: "
 
 /** Convert comment HTML to Markdown while preserving the original spelling of code. */
 export function normalizeMarkdownHtml(source: string): string {
-  if (!source.includes("<")) return source;
+  if (!HTML_CANDIDATE.test(source)) return source;
   const htmlRanges: { start: number; end: number }[] = [];
   function findHtml(node: Nodes) {
     if (node.type === "html" && node.position) {
@@ -40,6 +42,7 @@ export function normalizeMarkdownHtml(source: string): string {
     } else if ("children" in node) node.children.forEach(findHtml);
   }
   findHtml(fromMarkdown(source));
+  if (htmlRanges.length === 0) return source;
   const codeRanges: { start: number; end: number }[] = [];
   // Disable HTML parsing so code inside <details> remains visible to the Markdown parser.
   const tree = fromMarkdown(source, {

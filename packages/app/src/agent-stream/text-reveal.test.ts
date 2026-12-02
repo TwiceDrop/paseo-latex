@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   advanceTextReveal,
@@ -91,6 +91,48 @@ describe("computeRevealStep", () => {
 describe("clampToSafeRevealBoundary", () => {
   it("leaves boundaries in plain text alone", () => {
     expect(clampToSafeRevealBoundary("hello world", 5)).toBe(5);
+  });
+
+  it("keeps CRLF together on the ASCII path", () => {
+    expect(clampToSafeRevealBoundary("first\r\nsecond", 6)).toBe(5);
+  });
+
+  it("avoids full-text segmentation near the end of a long reply", () => {
+    const prefix = "a".repeat(20_000);
+    const segment = vi.spyOn(Intl.Segmenter.prototype, "segment");
+    try {
+      expect(clampToSafeRevealBoundary(prefix, prefix.length - 1)).toBe(prefix.length - 1);
+      expect(segment).not.toHaveBeenCalled();
+      const text = prefix + "数学é";
+      expect(clampToSafeRevealBoundary(text, text.length - 1)).toBe(text.length - 2);
+      expect(segment).toHaveBeenCalledOnce();
+      expect(segment.mock.calls[0][0].length).toBeLessThan(128);
+    } finally {
+      segment.mockRestore();
+    }
+  });
+
+  it("matches full segmentation around a bounded mixed-script window", () => {
+    const prefix = "Here is a long reply. ".repeat(600);
+    const sample = "数学 é 中文 👩‍💻 🇨🇳 क्‍ष \r\n";
+    const text = prefix + sample + prefix;
+    const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text);
+    for (let index = prefix.length; index < prefix.length + sample.length; index += 1) {
+      expect(clampToSafeRevealBoundary(text, index)).toBe(segments.containing(index)?.index);
+    }
+  });
+
+  it("preserves clusters and flag parity extending beyond the local window", () => {
+    const cluster = "e" + "\u0301".repeat(160);
+    const flags = "🇨".repeat(81);
+    const prefix = "a".repeat(500);
+    for (const tail of [cluster, flags]) {
+      const text = prefix + tail + " z";
+      const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text);
+      for (const index of [prefix.length + 64, prefix.length + 135, text.length - 2]) {
+        expect(clampToSafeRevealBoundary(text, index)).toBe(segments.containing(index)?.index);
+      }
+    }
   });
 
   it("clamps the ends", () => {

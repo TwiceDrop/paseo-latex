@@ -84,7 +84,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRe
   if (!streaming || boundary === 0) return <Part {...props} />;
   return (
     <MarkdownBlockStack>
-      <Part {...props} text={props.text.slice(0, boundary)} />
+      <Part {...props} text={props.text.slice(0, boundary)} streaming={false} />
       <Part {...props} text={props.text.slice(boundary)} />
     </MarkdownBlockStack>
   );
@@ -126,11 +126,13 @@ const MarkdownPart = memo(function MarkdownPart({
   const forgeShorthand = external ? null : workspaceForgeShorthand;
   const environmentMatchesHost =
     !imageContext.serverId || imageContext.serverId === environment.serverId;
-  const client =
-    imageContext.client ??
-    (environmentMatchesHost && environment.client?.readFile
-      ? { readFile: environment.client.readFile.bind(environment.client) }
-      : undefined);
+  const environmentClient = environmentMatchesHost ? environment.client : undefined;
+  const explicitClient = imageContext.client;
+  const client = useMemo(() => {
+    if (explicitClient) return explicitClient;
+    if (!environmentClient?.readFile) return undefined;
+    return { readFile: environmentClient.readFile.bind(environmentClient) };
+  }, [explicitClient, environmentClient]);
   const {
     markdown: preparedMarkdown,
     imageSources,

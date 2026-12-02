@@ -62,17 +62,21 @@ afterEach(() => {
   __setAttachmentStoreForTests(null);
 });
 
-function renderMarkdownSource(text: string, initialProps: MarkdownImageContext) {
+function renderMarkdownSource(
+  text: string,
+  initialProps: MarkdownImageContext & { text?: string },
+) {
   // No retries: a failed read settles at once. For a host's Markdown this is the state once the
   // retries have run out on a host that is slow to connect.
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
-  const rendered = renderHook((props: MarkdownImageContext) => useMarkdownSource(text, props), {
-    wrapper,
-    initialProps,
-  });
+  const rendered = renderHook(
+    (props: MarkdownImageContext & { text?: string }) =>
+      useMarkdownSource(props.text ?? text, props),
+    { wrapper, initialProps },
+  );
   return { ...rendered, queryClient };
 }
 
@@ -103,4 +107,28 @@ it("shows the alt text of a file image in Markdown that belongs to no host", asy
   await waitFor(() =>
     expect(result.current.markdown.replace(PENDING_MARKDOWN_IMAGE, "pending")).toBe("Chart"),
   );
+});
+
+it("keeps the copy metadata and acquisition stable while surrounding text grows", async () => {
+  const files = createHostFiles();
+  const context = { serverId: "streaming-host", workspaceRoot: "/repo", client: files };
+  const { result, rerender } = renderMarkdownSource("![Chart](chart.png)", context);
+
+  await waitFor(() => expect(result.current.imageSources).toEqual({ "blob:chart": "chart.png" }));
+  const sources = result.current.imageSources;
+  rerender({ ...context, text: "![Chart](chart.png)\n\nMore prose" });
+
+  expect(result.current.imageSources).toBe(sources);
+  expect(result.current.markdown).toContain("More prose");
+  expect(files.reads).toEqual([{ cwd: "/repo", path: "chart.png" }]);
+});
+
+it("reuses empty image metadata as a text-only reply grows", () => {
+  const { result, rerender } = renderMarkdownSource("Hello", {});
+  const initial = result.current;
+  rerender({ text: "Hello again" });
+
+  expect(result.current.markdown).toBe("Hello again");
+  expect(result.current.imageSources).toBe(initial.imageSources);
+  expect(result.current.linkRecognition).toBe(initial.linkRecognition);
 });

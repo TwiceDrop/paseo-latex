@@ -63,6 +63,7 @@ export function computeRevealStep(input: {
 }
 
 const ZERO_WIDTH_JOINER = 0x200d;
+const GRAPHEME_WINDOW = 64;
 
 const graphemeSegmenter =
   typeof Intl.Segmenter === "function"
@@ -94,8 +95,29 @@ export function clampToSafeRevealBoundary(text: string, index: number): number {
     return text.length;
   }
 
-  const segment = graphemeSegmenter?.segment(text).containing(index);
-  return segment?.index ?? 0;
+  const left = text.charCodeAt(index - 1);
+  const right = text.charCodeAt(index);
+  if (left < 0x80 && right < 0x80) {
+    return left === 0x0d && right === 0x0a ? index - 1 : index;
+  }
+  if (!graphemeSegmenter) return 0;
+
+  const windowStart = Math.max(0, index - GRAPHEME_WINDOW);
+  const windowEnd = Math.min(text.length, index + GRAPHEME_WINDOW);
+  // ASCII and unified ideographs in this range cannot carry emoji, flag or Indic
+  // boundary state through to the next cluster. The anchor's own cluster may
+  // have started earlier (Prepend), so trust only boundaries after the anchor.
+  for (let start = windowStart; start < index; start += 1) {
+    const unit = text.charCodeAt(start);
+    if (start !== 0 && unit >= 0x80 && !(unit >= 0x4e00 && unit <= 0x9fff)) continue;
+    const offset = graphemeSegmenter
+      .segment(text.slice(start, windowEnd))
+      .containing(index - start)?.index;
+    if (offset !== undefined && (offset > 0 || start === 0)) return start + offset;
+    break;
+  }
+  // Unbounded clusters and regional-indicator runs can outlast the window.
+  return graphemeSegmenter.segment(text).containing(index)?.index ?? 0;
 }
 
 export interface TextRevealFrame {

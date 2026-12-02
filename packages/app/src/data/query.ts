@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import {
   keepPreviousData,
   skipToken,
@@ -60,10 +61,25 @@ export function useFetchQuery<
   return useQuery(fetchQueryOptions(input), queryClient);
 }
 
+const NO_FETCH_QUERIES: readonly never[] = [];
+
 export function useFetchQueries<TData>(
-  inputs: FetchQueryInput<TData, Error, TData, QueryKey>[],
-): UseQueryResult<TData, Error>[] {
-  return useQueries({ queries: inputs.map((input) => fetchQueryOptions(input)) });
+  inputs: readonly FetchQueryInput<TData, Error, TData, QueryKey>[],
+): UseQueryResult<TData, Error>[];
+export function useFetchQueries<TData, TCombined>(
+  inputs: readonly FetchQueryInput<TData, Error, TData, QueryKey>[],
+  combine: (results: UseQueryResult<TData, Error>[]) => TCombined,
+): TCombined;
+export function useFetchQueries<TData, TCombined>(
+  inputs: readonly FetchQueryInput<TData, Error, TData, QueryKey>[],
+  combine?: (results: UseQueryResult<TData, Error>[]) => TCombined,
+): TCombined | UseQueryResult<TData, Error>[] {
+  const queries = useMemo(
+    () =>
+      inputs.length === 0 ? NO_FETCH_QUERIES : inputs.map((input) => fetchQueryOptions(input)),
+    [inputs],
+  );
+  return useQueries({ queries, combine });
 }
 
 export function replicaQueryOptions<

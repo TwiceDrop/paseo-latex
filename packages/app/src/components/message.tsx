@@ -1174,7 +1174,11 @@ export const AssistantMessage = memo(function AssistantMessage({
       testID="assistant-message"
       dataSet={revealDataSet}
       style={assistantContainerStyle}
-      onLayout={measureMessage}
+      onLayout={
+        isWeb && phase === "complete" && revealedMessage.length === renderedMessage.text.length
+          ? measureMessage
+          : undefined
+      }
     >
       <MarkdownRenderer
         text={revealedMessage}

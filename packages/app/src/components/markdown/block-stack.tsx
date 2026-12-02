@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { markdownCopyImageSourcesDataSet } from "@/assistant-selection-copy/markup";
@@ -13,11 +13,12 @@ export function MarkdownBlockStack({
   imageSources?: Record<string, string>;
   children: ReactNode;
 }) {
+  const dataSet = useMemo(
+    () => (isWeb && imageSources ? markdownCopyImageSourcesDataSet(imageSources) : undefined),
+    [imageSources],
+  );
   return (
-    <View
-      style={styles.stack}
-      dataSet={isWeb && imageSources ? markdownCopyImageSourcesDataSet(imageSources) : undefined}
-    >
+    <View style={styles.stack} dataSet={dataSet}>
       {children}
     </View>
   );
