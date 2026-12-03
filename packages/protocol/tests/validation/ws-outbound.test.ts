@@ -6,7 +6,9 @@ import { createJiti } from "jiti";
 import type { z } from "zod";
 import { describe, expect, it } from "vitest";
 import { PluginRpcInvokeResponseSchema, WSOutboundMessageSchema } from "../../src/messages.js";
+import * as outboundValidators from "../../src/generated/validation/ws-outbound.aot.js";
 import { validateWSOutboundMessage } from "../../src/validation/ws-outbound.js";
+import { sessionOutboundMessageOptions } from "../../src/validation/ws-outbound-envelope.js";
 
 interface GeneratedSchema {
   safeParse(input: unknown): { success: boolean; data?: unknown };
@@ -150,6 +152,89 @@ const SourceSchema = z.object({
     expect(validateWSOutboundMessage({ type: "pong" }).success).toBe(true);
     expect(validateWSOutboundMessage({ type: "not_a_message" }).success).toBe(false);
   });
+
+  it("exports the existing named validators and dispatches every tag to its matching validator", () => {
+    const exports = outboundValidators as Record<string, unknown>;
+    const validatorNames = sessionOutboundMessageOptions.map(
+      (_, index) => `SessionOutboundMessage${index}`,
+    );
+    expect(Object.keys(exports).sort()).toEqual(
+      ["WSOutboundEnvelope", "SessionOutboundMessageValidators", ...validatorNames].sort(),
+    );
+    const dispatch = outboundValidators.SessionOutboundMessageValidators as Record<
+      string,
+      GeneratedSchema
+    >;
+    expect(Object.keys(dispatch)).toEqual(
+      sessionOutboundMessageOptions.map((schema) => schema.shape.type.value),
+    );
+    sessionOutboundMessageOptions.forEach((schema, index) => {
+      expect(dispatch[schema.shape.type.value]).toBe(exports[validatorNames[index]]);
+    });
+  });
+
+  it.each(["running", "completed", "failed", "canceled"])(
+    "preserves nested tool-call defaults and error paths for %s",
+    (status) => {
+      const command = {
+        index: 1,
+        command: "npm ci",
+        cwd: "/repo",
+        status: "running",
+        exitCode: null,
+      };
+      const envelope = (commandLog?: unknown) => ({
+        type: "session",
+        message: {
+          type: "agent_stream",
+          payload: {
+            agentId: "agent-1",
+            timestamp: "2026-11-22T00:00:00.000Z",
+            event: {
+              type: "timeline",
+              provider: "codex",
+              item: {
+                type: "tool_call",
+                name: "setup",
+                callId: "setup-1",
+                status,
+                error: status === "failed" ? { message: "command failed" } : null,
+                detail: {
+                  type: "worktree_setup",
+                  worktreePath: "/repo",
+                  branchName: "test",
+                  log: "",
+                  commands: [commandLog === undefined ? command : { ...command, log: commandLog }],
+                },
+              },
+            },
+          },
+        },
+      });
+      const valid = envelope();
+      expect(validateWSOutboundMessage(valid)).toEqual({
+        success: true,
+        data: envelope(""),
+        skipped: [],
+      });
+      expect(command).not.toHaveProperty("log");
+
+      const invalid = validateWSOutboundMessage(envelope(42));
+      expect(invalid.success).toBe(false);
+      if (invalid.success) return;
+      const flatten = (issues: z.core.$ZodIssue[]): z.core.$ZodIssue[] =>
+        issues.flatMap((issue) =>
+          issue.code === "invalid_union" ? flatten(issue.errors.flat()) : [issue],
+        );
+      expect(flatten(invalid.error.issues)).toContainEqual(
+        expect.objectContaining({
+          code: "invalid_type",
+          expected: "string",
+          path: ["message", "payload", "event", "item", "detail", "commands", 0, "log"],
+        }),
+      );
+    },
+  );
 
   it("accepts project config responses with and without setup commit status", () => {
     const payload = {

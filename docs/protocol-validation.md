@@ -12,10 +12,12 @@ Keep one generated function per message type. zod-aot inlines every nested schem
 
 Keep the generated functions in bounded modules too. A single module compiled to
 about 10 MB of JavaScript and exceeded this workstation's build memory budget in
-Metro. The generator groups validators around 256 KB of source, allowing a larger
-individual validator, and leaves the public exports in an index. The generated
-module regression test caps every module at 1 MB. This split changes packaging,
-not schemas or validation behavior.
+Metro. The generator shares identical emitted subtrees across validators. Shared
+functions use the caller's path, issue list and Zod references so their behavior
+stays tied to the calling schema. Its 256,000-byte module limit includes imports
+and applies to shared functions and message validators alike. The index preserves
+the per-message exports and uses static ESM imports. Validation is synchronous,
+and the same modules run in Node, Metro and the browser.
 
 Generated validators preserve unknown keys where Zod object parsing strips them. The client dispatch path uses known `type` and payload fields, so this passthrough behavior is accepted for inbound messages. The wire format is unchanged.
 

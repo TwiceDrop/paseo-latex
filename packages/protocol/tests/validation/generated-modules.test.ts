@@ -15,5 +15,6 @@ it("bounds generated validator modules so bundlers do not parse the whole protoc
     files.map(async (name) => (await readFile(resolve(directory, name))).byteLength),
   );
   expect(files.length).toBeGreaterThan(1);
-  expect(Math.max(...sizes)).toBeLessThan(1_000_000);
+  expect(Math.max(...sizes)).toBeLessThanOrEqual(256_000);
+  expect(sizes.reduce((total, size) => total + size, 0)).toBeLessThan(2_500_000);
 });
