@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentMode } from "@getpaseo/protocol/agent-types";
-import { resolveAgentControlsMode, resolveNextAgentModeId } from "./mode";
+import { compareAvailableModes, resolveAgentControlsMode, resolveNextAgentModeId } from "./mode";
 
 const PLAN_MODE = { id: "plan", label: "Plan" } satisfies AgentMode;
 
@@ -9,6 +9,29 @@ const MODES = [
   { id: "build", label: "Build" },
   { id: "full-access", label: "Full Access" },
 ] satisfies AgentMode[];
+
+describe("compareAvailableModes", () => {
+  const mode = { ...PLAN_MODE, description: "Planning", icon: "plan", colorTier: "green" };
+
+  it("accepts fresh objects, regardless of field order and absent optional fields", () => {
+    expect(compareAvailableModes([mode, MODES[1]], [{ ...mode }, { ...MODES[1] }])).toBe(true);
+    expect(
+      compareAvailableModes([PLAN_MODE], [{ label: "Plan", id: "plan", icon: undefined }]),
+    ).toBe(true);
+  });
+
+  it("detects a changed list length or mode order", () => {
+    expect(compareAvailableModes(MODES, MODES.slice(0, 2))).toBe(false);
+    expect(compareAvailableModes(MODES, MODES.toReversed())).toBe(false);
+  });
+
+  it.each(["id", "label", "description", "icon", "colorTier"] as const)(
+    "detects a changed mode %s",
+    (field) => {
+      expect(compareAvailableModes([mode], [{ ...mode, [field]: "changed" }])).toBe(false);
+    },
+  );
+});
 
 describe("resolveAgentControlsMode", () => {
   it("uses ready mode when no controlled agent controls are provided", () => {

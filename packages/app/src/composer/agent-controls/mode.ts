@@ -1,6 +1,22 @@
 import type { DraftAgentControlsProps } from "@/composer/agent-controls";
 import type { AgentMode } from "@getpaseo/protocol/agent-types";
 
+export function compareAvailableModes(a: readonly AgentMode[], b: readonly AgentMode[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  return a.every((mode, index) => {
+    const other = b[index];
+    return (
+      mode === other ||
+      (mode.id === other.id &&
+        mode.label === other.label &&
+        mode.description === other.description &&
+        mode.icon === other.icon &&
+        mode.colorTier === other.colorTier)
+    );
+  });
+}
+
 export function resolveNextAgentModeId({
   modeOptions,
   selectedMode,

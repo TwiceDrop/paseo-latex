@@ -13,7 +13,7 @@ import { getAgentControlHintKey } from "@/composer/agent-controls/utils";
 import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
 import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
-import { resolveNextAgentModeId } from "@/composer/agent-controls/mode";
+import { compareAvailableModes, resolveNextAgentModeId } from "@/composer/agent-controls/mode";
 import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { useComposerControlLayout } from "@/composer/agent-controls/layout-context";
 import { AgentControlTrigger } from "@/composer/agent-controls/control";
@@ -246,10 +246,6 @@ export function useAgentModeCycleShortcut(modeControl: AgentModeControlValue | n
     priority: 200,
     handle,
   });
-}
-
-function compareAvailableModes(a: AgentMode[], b: AgentMode[]): boolean {
-  return a === b || JSON.stringify(a) === JSON.stringify(b);
 }
 
 export function useLiveAgentModeControl(

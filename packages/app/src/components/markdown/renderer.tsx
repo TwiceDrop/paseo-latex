@@ -21,9 +21,9 @@ import { LinkMenu, useLinkMenuLongPress, type LinkMenuSubject } from "./link-men
 import { WEB_RENDERERS } from "./renderers";
 import { createMarkdownStyles } from "./styles";
 import { PENDING_MARKDOWN_IMAGE } from "./source";
-import { splitStreamingMarkdown } from "./streaming";
+import { createStreamingMarkdownBoundary, splitStreamingMarkdown } from "./streaming";
 import { useMarkdownSource, type MarkdownImageContext } from "./images";
-import { prepareMathSource, protectMathStreamingBoundary } from "./math/source";
+import { prepareMathSource } from "./math/source";
 
 import { MermaidFence, MermaidStreamingContext, splitMermaidFences } from "./fence/mermaid";
 
@@ -70,22 +70,17 @@ export interface MarkdownRendererProps extends MarkdownImageContext {
 /** All Markdown surfaces share the same engine and source adaptation. */
 export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRendererProps) {
   const streaming = !isWeb && !!props.streaming;
-  // Only completed lines affect block closure. Do not run mdast on every reveal frame.
-  const completeLines = streaming ? props.text.slice(0, props.text.lastIndexOf("\n") + 1) : "";
-  const boundary = useMemo(
-    () =>
-      protectMathStreamingBoundary(
-        completeLines,
-        splitStreamingMarkdown(completeLines, true).head.length,
-      ),
-    [completeLines],
+  const findBoundary = useMemo(
+    () => (streaming ? createStreamingMarkdownBoundary() : undefined),
+    [streaming],
   );
+  const { head, tail } = splitStreamingMarkdown(props.text, streaming, findBoundary);
   const Part = props.agentCommands ? CommandMarkdownPart : MarkdownPart;
-  if (!streaming || boundary === 0) return <Part {...props} />;
+  if (!head || !tail) return <Part {...props} />;
   return (
     <MarkdownBlockStack>
-      <Part {...props} text={props.text.slice(0, boundary)} streaming={false} />
-      <Part {...props} text={props.text.slice(boundary)} />
+      <Part {...props} text={head} streaming={false} />
+      <Part {...props} text={tail} />
     </MarkdownBlockStack>
   );
 });

@@ -22,6 +22,43 @@ export interface AttachmentPillContent {
   subtitle: string;
 }
 
+function messageAttachmentIdentity(attachment: AgentAttachment): string | undefined {
+  switch (attachment.type) {
+    case "uploaded_file":
+      return attachment.id || attachment.path;
+    case "forge_change_request":
+    case "forge_issue":
+    case "github_pr":
+    case "github_issue":
+      return attachment.url;
+    case "text": {
+      const resource = attachment.externalResource;
+      return resource?.id
+        ? `${resource.provider.length}:${resource.provider}${resource.id}`
+        : resource?.url;
+    }
+    case "review":
+      return undefined;
+  }
+}
+
+const NO_ATTACHMENT_KEYS: readonly string[] = [];
+
+export function getMessageAttachmentKeys(
+  attachments: readonly AgentAttachment[],
+): readonly string[] {
+  if (!attachments.length) return NO_ATTACHMENT_KEYS;
+  const occurrences = new Map<string, number>();
+  return attachments.map((attachment, index) => {
+    const identity = messageAttachmentIdentity(attachment);
+    if (!identity) return `index:${attachment.type}:${index}`;
+    const key = `${attachment.type}:${identity}`;
+    const occurrence = occurrences.get(key) ?? 0;
+    occurrences.set(key, occurrence + 1);
+    return `${occurrence}:${key}`;
+  });
+}
+
 function getReviewSubtitle(count: number, t: TFunction): string {
   return count === 1
     ? t("message.attachments.commentsOne")

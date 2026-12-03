@@ -7,7 +7,7 @@ import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
 import type { AssistantFileLinkSource } from "@/assistant-file-links";
 import { decodeString } from "micromark-util-decode-string";
 import { fromMarkdown } from "mdast-util-from-markdown";
-import type { Link, Nodes, Paragraph, PhrasingContent, Root } from "mdast";
+import type { Link, Nodes, Paragraph, PhrasingContent } from "mdast";
 
 // Keep this regex in the syntax shared by JavaScript, ICU and java.util.regex.
 // The Unicode flag makes Metro expand it to escapes rejected by native engines.
@@ -69,6 +69,9 @@ const EXTERNAL_LINKS = {
   inlineCode: /^https:\/\/[^\s<>]+$/,
 };
 
+const INLINE_LINK_CACHE_LIMIT = 128;
+const inlineLinkRecognition = new Map<string, typeof DEFAULT_LINK_RECOGNITION>();
+
 function linkMetadata(inlineCodePaths: ReadonlySet<string>, forgeReferencePattern?: string) {
   const prose = proseLinkRecognition(forgeReferencePattern);
   if (inlineCodePaths.size === 0) {
@@ -76,16 +79,25 @@ function linkMetadata(inlineCodePaths: ReadonlySet<string>, forgeReferencePatter
   }
   // The engine accepts regexes on both platforms. Classify complete code spans
   // first, then pass literal matches rather than maintaining a second path grammar.
-  const alternatives = [...inlineCodePaths].map((path) =>
-    path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-  );
-  return {
-    linkRecognition: {
+  const paths = [...inlineCodePaths].sort();
+  // Length prefixes distinguish paths that contain the separator themselves.
+  const forge = forgeReferencePattern ?? "";
+  const key = `${forge.length}:${forge}${paths.map((path) => `${path.length}:${path}`).join("")}`;
+  let recognition = inlineLinkRecognition.get(key);
+  if (recognition) {
+    inlineLinkRecognition.delete(key);
+  } else {
+    const alternatives = paths.map((path) => path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    recognition = {
       text: prose.text,
       inlineCode: new RegExp(String.raw`^(?:https?://[^\s<>]+|${alternatives.join("|")})$`),
-    },
-    linkSource: markdownLinkSource,
-  };
+    };
+    if (inlineLinkRecognition.size >= INLINE_LINK_CACHE_LIMIT) {
+      inlineLinkRecognition.delete(inlineLinkRecognition.keys().next().value!);
+    }
+  }
+  inlineLinkRecognition.set(key, recognition);
+  return { linkRecognition: recognition, linkSource: markdownLinkSource };
 }
 
 const NO_INLINE_CODE_PATHS: ReadonlySet<string> = new Set();
@@ -165,6 +177,30 @@ function workspaceHoverTitle(link: Link, markup: string, workspaceRoot?: string)
   return link.url.slice(workspaceRoot.length + 1);
 }
 
+const HTML_ENTITY = /&(?:#(?:[xX][\da-fA-F]+|\d+)|[a-zA-Z][a-zA-Z\d]+);/;
+const TABLE_DELIMITER_LINE = /^[\t >|]*:?-[-\t :|]*$/m;
+const SOURCE_PARSE_OPTIONS = {
+  extensions: [gfmTable()],
+  mdastExtensions: [gfmTableFromMarkdown()],
+};
+
+function mayNeedPipeEdits(source: string): boolean {
+  const first = source.indexOf("||");
+  // A single pair may still be an empty table cell.
+  return (
+    first !== -1 && (source.indexOf("||", first + 2) !== -1 || TABLE_DELIMITER_LINE.test(source))
+  );
+}
+
+function mayNeedWorkspaceTitles(source: string, workspaceRoot?: string): boolean {
+  return (
+    !!workspaceRoot &&
+    source.includes("](") &&
+    (source.includes(workspaceRoot) ||
+      (source.includes("\\") && decodeString(source).includes(workspaceRoot)))
+  );
+}
+
 /** Preserve source spelling; adapt workspace images, spoiler delimiters, and entity text. */
 export function prepareMarkdownSource(
   source: string,
@@ -183,13 +219,6 @@ export function prepareMarkdownSource(
   } = {},
 ) {
   source = normalizeMarkdownHtml(source);
-  const images: MarkdownImage[] = [];
-  let tree: Root | undefined;
-  const getTree = () =>
-    (tree ??= fromMarkdown(source, {
-      extensions: [gfmTable()],
-      mdastExtensions: [gfmTableFromMarkdown()],
-    }));
   const external = options.external === true;
   const metadata = external
     ? { linkRecognition: EXTERNAL_LINKS, linkSource: markdownLinkSource }
@@ -197,28 +226,30 @@ export function prepareMarkdownSource(
         collectInlineCodePaths(source, workspaceRoot, options.commandNames),
         options.forgeReferencePattern,
       );
-  const edits: { start: number; end: number; text: string }[] = [];
   if (
     !source.includes("![") &&
-    !source.includes("||") &&
-    !source.includes("&") &&
+    !mayNeedPipeEdits(source) &&
+    !HTML_ENTITY.test(source) &&
     // Match content, header, and delimiter lines; quote-only lines count as blank.
     !/^[\t >]*[^\t >\r\n][^\r\n]*(?:\r\n|\r|\n)[^\r\n]+(?:\r\n|\r|\n)(?=[\t >:|-]*\|)[\t >|]*:?-[-\t :|]*$/m.test(
       source,
     ) &&
-    !(workspaceRoot && source.includes("](")) &&
+    !mayNeedWorkspaceTitles(source, workspaceRoot) &&
     !(external && /\]|<[a-z]+:/i.test(source))
   ) {
     return { images: NO_IMAGES, ...metadata, render: () => source };
   }
 
+  const tree = fromMarkdown(source, SOURCE_PARSE_OPTIONS);
+  const images: MarkdownImage[] = [];
+  const edits: { start: number; end: number; text: string }[] = [];
   const definitions = new Map<string, { url: string; title?: string | null }>();
   function definitionsIn(node: Nodes) {
     if (node.type === "definition" && !definitions.has(node.identifier))
       definitions.set(node.identifier, node);
     if ("children" in node) node.children.forEach(definitionsIn);
   }
-  definitionsIn(getTree());
+  definitionsIn(tree);
   function collectImage(
     node: Extract<Nodes, { type: "image" | "imageReference" }>,
     start: number,
@@ -347,7 +378,7 @@ export function prepareMarkdownSource(
     if ("children" in node)
       node.children.forEach((child, index) => visit(child, node.children[index - 1]));
   }
-  visit(getTree());
+  visit(tree);
   return {
     images: images.length ? images : NO_IMAGES,
     ...metadata,

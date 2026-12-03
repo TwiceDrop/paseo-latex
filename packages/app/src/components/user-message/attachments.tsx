@@ -12,7 +12,10 @@ import {
   retrySharedAttachmentRead,
   shareMessageAttachments,
 } from "@/attachments/shared-message-runtime";
-import { getAgentAttachmentPillContent } from "@/attachments/attachment-pill-content";
+import {
+  getAgentAttachmentPillContent,
+  getMessageAttachmentKeys,
+} from "@/attachments/attachment-pill-content";
 import { useDaemonUploadedImage } from "@/attachments/use-daemon-uploaded-image";
 import type { DaemonUploadedImageAttachment, UserMessageImageAttachment } from "@/types/stream";
 import {
@@ -86,6 +89,10 @@ export function UserMessageAttachments(props: UserMessageAttachmentProps) {
   const shownAttachments = attachments.length
     ? attachments
     : (query.data?.attachments ?? EMPTY_ATTACHMENTS);
+  const attachmentKeys = useMemo(
+    () => getMessageAttachmentKeys(shownAttachments),
+    [shownAttachments],
+  );
   const remoteImages = hasHostImages ? [] : (query.data?.images ?? []);
   const refetch = query.refetch;
   const retry = useCallback(() => {
@@ -124,8 +131,8 @@ export function UserMessageAttachments(props: UserMessageAttachmentProps) {
       ) : null}
       {shownAttachments.length ? (
         <View style={styles.row}>
-          {shownAttachments.map((attachment) => (
-            <MessageAttachment key={JSON.stringify(attachment)} attachment={attachment} />
+          {shownAttachments.map((attachment, index) => (
+            <MessageAttachment key={attachmentKeys[index]} attachment={attachment} />
           ))}
         </View>
       ) : null}

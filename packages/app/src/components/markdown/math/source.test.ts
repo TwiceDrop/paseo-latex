@@ -1,9 +1,34 @@
-import { describe, expect, it } from "vitest";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { describe, expect, it, vi } from "vitest";
 import { prepareMarkdownSource } from "../source";
 import { splitStreamingMarkdown } from "../streaming";
 import { prepareMathSource, protectMathStreamingBoundary } from "./source";
 
+vi.mock("mdast-util-from-markdown", { spy: true });
+
 describe("math in the enriched Markdown renderer", () => {
+  it("adapts plain prose and TeX without building a Markdown AST", () => {
+    const parse = vi.mocked(fromMarkdown);
+    parse.mockClear();
+    const source = "中文推导 \\(x_1^2\\)，以及\n\n\\[\na &= b\n\nc &= d\n\\]\n\n结论。\n";
+    const prepared = prepareMathSource(source);
+    expect(prepared.spans).toHaveLength(2);
+    expect(prepared.restore(prepared.source)).toContain("$$\na &= b\n\nc &= d\n$$");
+    expect(protectMathStreamingBoundary(source, source.indexOf("c &="))).toBe(
+      source.indexOf("\\["),
+    );
+    expect(parse).not.toHaveBeenCalled();
+  });
+
+  it("skips the boundary AST when no split or no formula is possible", () => {
+    const parse = vi.mocked(fromMarkdown);
+    parse.mockClear();
+    expect(protectMathStreamingBoundary("Code `$x$`", 0)).toBe(0);
+    expect(protectMathStreamingBoundary("[docs](target)\n", -1)).toBe(0);
+    expect(protectMathStreamingBoundary("[docs](target)\n", 3)).toBe(3);
+    expect(parse).not.toHaveBeenCalled();
+  });
+
   it("normalizes both TeX delimiter forms after protecting their contents from source adapters", () => {
     const source = String.raw`中文 \(x_1^2\)，以及
 
@@ -32,6 +57,11 @@ describe("math in the enriched Markdown renderer", () => {
     "```tex\n\\[x^2\\]\n```",
     "    $x^2$\n",
     "[file](/tmp/$name$.txt)",
+    "<https://example.test/$name$>",
+    "<user$x$@example.test>",
+    ">\t    $x^2$\n",
+    "-     $x^2$\n",
+    "~~~tex\n\\[x^2\\]\n~~~",
     "<code>$literal$</code>",
   ])("leaves non-formula source unchanged: %s", (source) => {
     const prepared = prepareMathSource(source);

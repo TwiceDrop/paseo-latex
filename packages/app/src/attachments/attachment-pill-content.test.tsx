@@ -1,6 +1,50 @@
 import { describe, expect, it } from "vitest";
+import type { AgentAttachment } from "@getpaseo/protocol/messages";
 import { i18n } from "@/i18n/i18next";
-import { getAgentAttachmentPillContent } from "./attachment-pill-content";
+import { getAgentAttachmentPillContent, getMessageAttachmentKeys } from "./attachment-pill-content";
+
+describe("message attachment keys", () => {
+  const file = {
+    type: "uploaded_file",
+    mimeType: "text/plain",
+    id: "upload-id",
+    path: "/uploads/example",
+    fileName: "example.txt",
+    size: 1,
+  } satisfies AgentAttachment;
+  const issue = {
+    type: "github_issue",
+    mimeType: "application/github-issue",
+    number: 7,
+    title: "Issue",
+    url: "https://github.com/paseo/paseo/issues/7",
+  } satisfies AgentAttachment;
+  const text = {
+    type: "text",
+    mimeType: "text/plain",
+    text: "message content",
+  } satisfies AgentAttachment;
+
+  it("uses stable uploaded IDs and issue URLs across content updates and reorder", () => {
+    const [fileKey, issueKey] = getMessageAttachmentKeys([file, issue]);
+    expect(
+      getMessageAttachmentKeys([
+        { ...issue, body: "Update" },
+        { ...file, fileName: "New" },
+      ]),
+    ).toEqual([issueKey, fileKey]);
+  });
+
+  it("disambiguates duplicate identities and falls back to the position for plain text", () => {
+    const input = [file, file, issue, issue, text, text];
+    const keys = getMessageAttachmentKeys(input);
+    expect(new Set(keys).size).toBe(input.length);
+    expect(getMessageAttachmentKeys(structuredClone(input))).toEqual(keys);
+    expect(getMessageAttachmentKeys([text])).toEqual(
+      getMessageAttachmentKeys([{ ...text, text: "Updated" }]),
+    );
+  });
+});
 
 describe("agent attachment pill content", () => {
   it("presents external resources with their provider identity", () => {

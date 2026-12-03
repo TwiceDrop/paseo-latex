@@ -48,6 +48,31 @@ it("treats only a parsed path or code span as a link the author did not write", 
 });
 
 describe("shared Markdown source adaptation", () => {
+  it.each([
+    ["left && right; int& value = ref;", undefined],
+    ["if (a || b) return;", undefined],
+    ["[docs](https://example.test/?a=1&b=2)", "/repo"],
+  ])("skips the AST for plain punctuation and unrelated links: %s", (source, root) => {
+    const parse = vi.mocked(fromMarkdown);
+    parse.mockClear();
+    expect(prepareMarkdownSource(source, root).render()).toBe(source);
+    expect(parse).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["中文 &amp; &#38; &#X26;", undefined, "中文 \\& \\& \\&"],
+    ["Show ||words||.", undefined, "Show \\|\\|words\\|\\|."],
+    ["[Open](/repo/file.ts)", "/repo", '[Open](/repo/file.ts "file.ts")'],
+    ["[Open](/repo\\(work\\)/file.ts)", "/repo(work)", '[Open](/repo\\(work\\)/file.ts "file.ts")'],
+    ["[Open](/repo&#45;work/file.ts)", "/repo-work", '[Open](/repo&#45;work/file.ts "file.ts")'],
+    ["| A | B |\n| --- | --- |\n|| z |", undefined, "| A | B |\n| --- | --- |\n| | z |"],
+  ])("still parses source that needs adaptation: %s", (source, root, expected) => {
+    const parse = vi.mocked(fromMarkdown);
+    parse.mockClear();
+    expect(prepareMarkdownSource(source, root).render()).toBe(expected);
+    expect(parse).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps paragraphs, fences and quotes together for the library", () => {
     const source = "First paragraph.\n\nSecond paragraph.\n\n```ts\nconst n = 1;\n```\n\n> Quote";
     expect(prepareMarkdownSource(source).render()).toBe(source);
@@ -162,6 +187,31 @@ it("preserves named and numeric entities as literal rendered text", () => {
   expect(prepareMarkdownSource("AT&amp;T &#x1F600; &#35; heading and `&amp;`").render()).toBe(
     "AT\\&T 😀 \\# heading and `&amp;`",
   );
+});
+
+it("reuses inline link recognition for the same path set and forge context", () => {
+  const metadata = (source: string, forgeReferencePattern?: string) =>
+    prepareMarkdownSource(source, "/repo", { forgeReferencePattern }).linkRecognition;
+  const paths = metadata("`src/first.ts` then `src/a+b.ts`");
+  expect(metadata("`src/a+b.ts` then `src/first.ts` as text streams")).toBe(paths);
+  expect(paths.inlineCode.test("src/a+b.ts")).toBe(true);
+  expect(paths.inlineCode.test("src/aaab.ts")).toBe(false);
+  expect(metadata("`src/first.ts`")).not.toBe(paths);
+  const withForge = metadata("`src/first.ts` then `src/a+b.ts`", "#\\d+");
+  expect(withForge).not.toBe(paths);
+  expect(metadata("`src/a+b.ts` then `src/first.ts`", "#\\d+")).toBe(withForge);
+});
+
+it("bounds inline link recognition and retains recently used path sets", () => {
+  const recognition = (name: string) =>
+    prepareMarkdownSource("`src/" + name + ".ts`", "/repo").linkRecognition;
+  const stale = recognition("least-recently-used");
+  const recent = recognition("recently-used");
+  for (let index = 0; index < 128; index++) {
+    recognition("cache-entry-" + index);
+    expect(recognition("recently-used")).toBe(recent);
+  }
+  expect(recognition("least-recently-used")).not.toBe(stale);
 });
 
 it("preserves empty table cells while escaping spoilers in cell text", () => {
