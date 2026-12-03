@@ -136,6 +136,10 @@ export const fr: TranslationResources = {
     },
   },
   composer: {
+    warningVisibility: {
+      hide: "Masquer les avertissements du chat",
+      show: "Afficher les avertissements du chat",
+    },
     placeholders: {
       desktop: "Écrivez à l’agent, mentionnez des @fichiers ou utilisez les /commandes et /skills",
       mobile: "Message, @fichiers, /commandes",
@@ -262,6 +266,12 @@ export const fr: TranslationResources = {
     empty: "Commencez à discuter avec cet agent…",
     scrollToBottom: "Faire défiler vers le bas",
     historyLoadFailed: "Impossible de charger l’historique de l’agent",
+    warningNotification: {
+      expand: "Développer l’avertissement",
+      collapse: "Réduire l’avertissement",
+      expandGroup: "Développer les avertissements ({{total}})",
+      collapseGroup: "Réduire les avertissements ({{total}})",
+    },
     repeatedNotification: {
       expand: "Développer la notification répétée ({{total}} occurrences)",
       collapse: "Réduire la notification répétée ({{total}} occurrences)",

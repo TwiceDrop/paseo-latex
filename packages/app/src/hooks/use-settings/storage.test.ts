@@ -45,6 +45,21 @@ function makeDeps(
 }
 
 describe("loadAppSettingsFromStorage", () => {
+  it.each([undefined, "true", null])(
+    "defaults absent or invalid chat warning visibility to shown: %j",
+    async (hideChatWarnings) => {
+      const deps = makeDeps({
+        storage: createInMemoryKeyValueStorage({
+          [APP_SETTINGS_KEY]: JSON.stringify({ hideChatWarnings, vimKeybindings: true }),
+        }),
+      });
+      expect(await loadAppSettingsFromStorage(deps)).toMatchObject({
+        hideChatWarnings: false,
+        vimKeybindings: true,
+      });
+    },
+  );
+
   it("persists file panel associations, including panels absent from this host", async () => {
     const deps = makeDeps();
     const queryClient = new QueryClient();

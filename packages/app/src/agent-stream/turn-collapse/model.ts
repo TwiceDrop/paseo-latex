@@ -1,5 +1,5 @@
 import { isTurnBoundary, isTurnTrigger } from "../turn-membership";
-import { getNotificationGroup } from "../notification-groups";
+import { getNotificationGroup, isChatWarning } from "../notification-groups";
 import {
   getStreamItemMessageId,
   getAssistantReply,
@@ -105,6 +105,7 @@ function staysVisibleWhenCollapsed(item: StreamItem): boolean {
   return (
     isTurnTrigger(item) ||
     item.kind === "compaction" ||
+    isChatWarning(item) ||
     // Missing turn IDs can bridge a boundary. Keep a mixed group visible even then.
     getNotificationGroup(item)?.items.some((notice) => notice.turnId !== item.turnId) === true
   );

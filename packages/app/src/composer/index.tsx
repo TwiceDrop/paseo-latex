@@ -135,6 +135,7 @@ import {
   persistAttachmentFromFileUri,
 } from "@/attachments/service";
 import { resolveAgentControlsMode } from "@/composer/agent-controls/mode";
+import { ChatWarningsToggle } from "@/composer/agent-controls/chat-warnings-toggle";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
 import { useIsInputLive } from "./input/use-input-live";
 import { resolveActiveSendBehavior } from "./input/state";
@@ -2268,20 +2269,24 @@ function ComposerContentImpl({
   const beforeVoiceContent = useMemo(
     () =>
       hasAgent ? (
-        <View style={styles.contextWindowMeterSlot}>
-          <ContextWindowMeter
-            serverId={serverId}
-            agentId={agentId}
-            maxTokens={agentState.contextWindowMaxTokens}
-            usedTokens={agentState.contextWindowUsedTokens}
-            totalCostUsd={agentState.totalCostUsd}
-            sessionMetrics={agentState.sessionMetrics}
-            toolbarRing={TOOLBAR_RINGS[controlSizing]}
-          />
-        </View>
+        <>
+          {inputMode === "chat" ? <ChatWarningsToggle /> : null}
+          <View style={styles.contextWindowMeterSlot}>
+            <ContextWindowMeter
+              serverId={serverId}
+              agentId={agentId}
+              maxTokens={agentState.contextWindowMaxTokens}
+              usedTokens={agentState.contextWindowUsedTokens}
+              totalCostUsd={agentState.totalCostUsd}
+              sessionMetrics={agentState.sessionMetrics}
+              toolbarRing={TOOLBAR_RINGS[controlSizing]}
+            />
+          </View>
+        </>
       ) : null,
     [
       hasAgent,
+      inputMode,
       serverId,
       agentId,
       agentState.contextWindowMaxTokens,

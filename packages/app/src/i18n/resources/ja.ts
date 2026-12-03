@@ -135,6 +135,10 @@ export const ja: TranslationResources = {
     },
   },
   composer: {
+    warningVisibility: {
+      hide: "チャットの警告を非表示",
+      show: "チャットの警告を表示",
+    },
     placeholders: {
       desktop: "エージェントにメッセージ、@ファイル、/コマンドや/スキルを入力",
       mobile: "メッセージ、@ファイル、/コマンド",
@@ -261,6 +265,12 @@ export const ja: TranslationResources = {
     empty: "このエージェントとチャットを始めましょう...",
     scrollToBottom: "下にスクロール",
     historyLoadFailed: "エージェントの履歴を読み込めませんでした",
+    warningNotification: {
+      expand: "警告を展開",
+      collapse: "警告を折りたたむ",
+      expandGroup: "警告を展開（{{total}} 件）",
+      collapseGroup: "警告を折りたたむ（{{total}} 件）",
+    },
     repeatedNotification: {
       expand: "繰り返し通知を展開（{{total}} 回）",
       collapse: "繰り返し通知を折りたたむ（{{total}} 回）",

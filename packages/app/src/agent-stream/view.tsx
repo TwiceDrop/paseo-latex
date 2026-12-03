@@ -368,6 +368,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const { t } = useTranslation();
     const autoExpandReasoning = useSettings((settings) => settings.autoExpandReasoning);
     const chatDisplay = useSettings((settings) => settings.chatDisplay);
+    const hideChatWarnings = useSettings((settings) => settings.hideChatWarnings);
     const contentMaxWidth = useSettings(resolveContentMaxWidth);
     const viewportRef = useRef<StreamViewportHandle | null>(null);
     const pendingClientMessageIds = useMemo(
@@ -531,6 +532,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           head: effectiveStreamHead ?? EMPTY_STREAM_HEAD,
           transform: transformTimelineItem,
           display: chatDisplay,
+          hideChatWarnings,
           autoExpandReasoning,
           expandedTurnHostIds,
           isTurnActive,
@@ -542,6 +544,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         effectiveStreamHead,
         transformTimelineItem,
         chatDisplay,
+        hideChatWarnings,
         autoExpandReasoning,
         expandedTurnHostIds,
         isTurnActive,
@@ -557,6 +560,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     } = useStreamHistoryWindow({
       items: presentation.tail,
       loadRemoteOlder,
+      readingRowReplacements: hideChatWarnings ? presentation.readingRowReplacements : undefined,
       limitInitialMount:
         isInitialHistoryLoading || routeBottomAnchorRequest?.reason === "initial-entry",
     });
@@ -941,11 +945,11 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
 
           case "notification": {
             const group = getNotificationGroup(item);
-            if (!group) return <Notification level={item.level} message={item.message} />;
             return (
               <ChatFindExpansion messageId={item.id}>
                 {(renderFullContent) => (
                   <Notification
+                    itemId={item.id}
                     level={item.level}
                     message={item.message}
                     group={group}
@@ -1195,6 +1199,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         epoch={timelineEpoch}
         items={findItems}
         notificationRowIds={presentation.notificationRowIds}
+        hideChatWarnings={hideChatWarnings}
         viewportRef={viewportRef}
         revealLoadedMessage={revealLoadedMessage}
         visibleMessageIds={mountedMessageIds}

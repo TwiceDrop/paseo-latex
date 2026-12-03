@@ -134,6 +134,10 @@ export const ar: TranslationResources = {
     },
   },
   composer: {
+    warningVisibility: {
+      hide: "إخفاء تحذيرات المحادثة",
+      show: "إظهار تحذيرات المحادثة",
+    },
     placeholders: {
       desktop: "أرسل رسالة إلى الوكيل أو ضع علامة على @files أو استخدم /commands و /skills",
       mobile: "الرسالة، @files ، /commands",
@@ -259,6 +263,12 @@ export const ar: TranslationResources = {
     empty: "ابدأ الدردشة مع هذا الوكيل...",
     scrollToBottom: "قم بالتمرير إلى الأسفل",
     historyLoadFailed: "تعذر تحميل سجل الوكيل",
+    warningNotification: {
+      expand: "توسيع التحذير",
+      collapse: "طي التحذير",
+      expandGroup: "توسيع التحذيرات ({{total}})",
+      collapseGroup: "طي التحذيرات ({{total}})",
+    },
     repeatedNotification: {
       expand: "توسيع الإشعار المتكرر ({{total}})",
       collapse: "طي الإشعار المتكرر ({{total}})",

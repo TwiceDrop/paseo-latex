@@ -83,6 +83,100 @@ it("finds a repeated notification spanning turns once between host search hits",
   }
 });
 
+it("finds later warning bodies within one card and refreshes when warnings are hidden", async () => {
+  const first: NotificationItem = {
+    kind: "notification",
+    sourceType: "notification",
+    id: "notice-1",
+    message: "Retry soon",
+    level: "warning",
+    turnId: "first-turn",
+    timestamp: new Date(0),
+    timelineCursor: { epoch: "epoch", seq: 1 },
+  };
+  const different = {
+    ...first,
+    id: "notice-2",
+    message: "The connection closed",
+    turnId: "second-turn",
+    timelineCursor: { epoch: "epoch", seq: 2 },
+  };
+  const items = [
+    first,
+    different,
+    { ...different, id: "notice-3", timelineCursor: { epoch: "epoch", seq: 3 } },
+    {
+      ...different,
+      id: "notice-4",
+      message: "Check connection settings",
+      timelineCursor: { epoch: "epoch", seq: 4 },
+    },
+  ];
+  const present = createStreamPresentation();
+  const updateHistory = (model: ChatFindModel, hideChatWarnings: boolean) => {
+    const { notificationRowIds } = present({
+      tail: items,
+      head: [],
+      display: "collapseTurns",
+      expandedTurnHostIds: new Set(),
+      isTurnActive: false,
+      transform: undefined,
+      hideChatWarnings,
+    });
+    model.updateHistory("epoch", items, notificationRowIds, hideChatWarnings);
+  };
+  const revealed: number[] = [];
+  const model = new ChatFindModel({
+    async search() {
+      return response([]);
+    },
+    async load() {
+      throw new Error("Already loaded");
+    },
+    async reveal(id, query, occurrence) {
+      expect(id).toBe(first.id);
+      expect(query).toBe("connection");
+      revealed.push(occurrence);
+      return { count: 2, occurrence };
+    },
+    clear() {},
+  });
+  try {
+    updateHistory(model, false);
+    model.open();
+    model.setQuery("connection");
+    await expect.poll(model.getSnapshot).toMatchObject({
+      phase: "ready",
+      selectedItemId: first.id,
+      count: 2,
+      occurrence: 0,
+    });
+    model.next();
+    await expect.poll(model.getSnapshot).toMatchObject({
+      phase: "ready",
+      selectedItemId: first.id,
+      occurrence: 1,
+    });
+    expect(revealed).toEqual([0, 1]);
+
+    updateHistory(model, true);
+    await expect.poll(model.getSnapshot).toMatchObject({
+      phase: "ready",
+      selectedItemId: null,
+      count: 0,
+    });
+    expect(revealed).toEqual([0, 1]);
+    updateHistory(model, false);
+    await expect.poll(model.getSnapshot).toMatchObject({
+      phase: "ready",
+      selectedItemId: first.id,
+      count: 2,
+    });
+  } finally {
+    model.close();
+  }
+});
+
 it("loads an older location and searches a response merged across suppressed tasks once", async () => {
   const source = [
     { type: "assistant_message" as const, text: "first **target** " },

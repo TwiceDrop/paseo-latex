@@ -22,6 +22,7 @@ import type { ReadingRowReplacements } from "./reading-anchor";
 import {
   createNotificationProjection,
   getNotificationGroup,
+  isChatWarning,
   type NotificationGroup,
   type NotificationRowIds,
 } from "./notification-groups";
@@ -31,6 +32,7 @@ interface PresentationInput {
   head: StreamItem[];
   transform: TimelineItemTransform | undefined;
   display: ChatDisplay;
+  hideChatWarnings?: boolean;
   autoExpandReasoning?: boolean;
   /** User messages whose collapsed turn the reader opened. */
   expandedTurnHostIds: ReadonlySet<string>;
@@ -85,6 +87,46 @@ function isLatestRetainedTurnOpen(
   return first
     ? !isTurnBoundary(last, first) && !activeTurnIsAnother
     : input.isTurnActive && (last?.turnId === undefined || input.activeTurnId === last.turnId);
+}
+
+const warningFreeRows = new WeakMap<StreamItem[], ReturnType<typeof omitWarningRows>>();
+
+function omitWarningRows(source: StreamItem[]): {
+  rows: StreamItem[];
+  nextByWarningId: ReadonlyMap<string, string | undefined>;
+} {
+  const cached = warningFreeRows.get(source);
+  if (cached) return cached;
+  const nextByWarningId = new Map<string, string | undefined>();
+  let nextId: string | undefined;
+  for (let index = source.length - 1; index >= 0; index -= 1) {
+    const row = source[index]!;
+    if (isChatWarning(row)) nextByWarningId.set(row.id, nextId);
+    else nextId = row.id;
+  }
+  const rows = nextByWarningId.size ? source.filter((row) => !isChatWarning(row)) : source;
+  const result = { rows, nextByWarningId };
+  warningFreeRows.set(source, result);
+  return result;
+}
+
+function projectWarningVisibility(tail: StreamItem[], head: StreamItem[], hide?: boolean) {
+  if (!hide) return { tail, head };
+  // Filter after grouping and folding. Hidden warnings still separate notification runs
+  // and keep their original turn boundaries when the visible rows are computed.
+  const history = omitWarningRows(tail);
+  const live = omitWarningRows(head);
+  return {
+    tail: history.rows,
+    head: live.rows,
+    hidden: {
+      has: (id: string) => history.nextByWarningId.has(id) || live.nextByWarningId.has(id),
+      replacement: (id: string) =>
+        history.nextByWarningId.has(id)
+          ? (history.nextByWarningId.get(id) ?? live.rows[0]?.id ?? history.rows.at(-1)?.id)
+          : (live.nextByWarningId.get(id) ?? live.rows.at(-1)?.id ?? history.rows.at(-1)?.id),
+    },
+  };
 }
 
 /** Source messages reach plugins before display projection. */
@@ -269,19 +311,37 @@ export function createStreamPresentation() {
       projection.groupsByHostId,
     );
     const retainedGroupHosts = historyGroupHosts;
+    const {
+      tail: visibleTail,
+      head: visibleHead,
+      hidden,
+    } = projectWarningVisibility(result.tail, result.head, input.hideChatWarnings);
+    const getNotificationHost = (id: string) =>
+      liveNotifications.rowIds.get(id) ?? retainedNotifications.rowIds.get(id);
     const notificationRowIds = {
-      get: (id: string) => liveNotifications.rowIds.get(id) ?? retainedNotifications.rowIds.get(id),
+      get(id: string) {
+        const host = getNotificationHost(id);
+        return host !== undefined && hidden?.has(host) ? undefined : host;
+      },
     };
     return {
       ...result,
+      tail: visibleTail,
+      head: visibleHead,
       notificationGroupsByHostId: {
         get: (id) =>
-          liveNotifications.groupsByHostId.get(id) ?? retainedNotifications.groupsByHostId.get(id),
+          hidden?.has(id)
+            ? undefined
+            : (liveNotifications.groupsByHostId.get(id) ??
+              retainedNotifications.groupsByHostId.get(id)),
       },
       notificationRowIds,
       readingRowReplacements: {
         get(id) {
-          const notificationHost = notificationRowIds.get(id);
+          const notificationHost = getNotificationHost(id);
+          if (notificationHost !== undefined && hidden?.has(notificationHost)) {
+            return hidden.replacement(notificationHost);
+          }
           if (notificationHost && notificationHost !== id) {
             return result.turns.hostIdByHiddenRowId.get(notificationHost) ?? notificationHost;
           }

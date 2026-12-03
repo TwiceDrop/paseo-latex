@@ -17,6 +17,24 @@ export function getNotificationGroup(
   return item.kind === "notification" ? item.notificationGroup : undefined;
 }
 
+export function isChatWarning(item: StreamItem): boolean {
+  return item.kind === "notification" && item.level === "warning";
+}
+
+/** Expanded cards and Find in Chat count the same consecutive repetitions once. */
+export function notificationMessageRuns(items: readonly NotificationItem[]) {
+  const runs: { item: NotificationItem; count: number }[] = [];
+  for (const item of items) {
+    const previous = runs.at(-1);
+    if (previous && previous.item.message.trim() === item.message.trim()) {
+      previous.count += 1;
+    } else {
+      runs.push({ item, count: 1 });
+    }
+  }
+  return runs;
+}
+
 function matches(
   host: NotificationItem,
   current: StreamItem | undefined,
@@ -24,7 +42,7 @@ function matches(
   return (
     current?.kind === "notification" &&
     current.level === host.level &&
-    current.message.trim() === host.message.trim()
+    (host.level === "warning" || current.message.trim() === host.message.trim())
   );
 }
 

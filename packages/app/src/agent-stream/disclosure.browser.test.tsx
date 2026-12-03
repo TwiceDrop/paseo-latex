@@ -94,12 +94,24 @@ const repeatedNotices = {
   items: [firstNotice, { ...firstNotice, id: "notice-2", timestamp: new Date(60_000) }],
 };
 
+const secondWarningBody = "Connection closed\nCheck the network logs";
+const mixedWarningGroup = {
+  count: 3,
+  items: [...repeatedNotices.items, { ...firstNotice, id: "notice-3", message: secondWarningBody }],
+};
 const singleNotice = { count: 1, items: [firstNotice] };
 
 describe("notification cards", () => {
   it("leaves a single notification selectable and unclamped", () => {
     act(() =>
-      root.render(<Notification level="warning" message={notificationText} group={singleNotice} />),
+      root.render(
+        <Notification
+          itemId={firstNotice.id}
+          level="warning"
+          message={notificationText}
+          group={singleNotice}
+        />,
+      ),
     );
     expect(view().queryByRole("button")).toBeNull();
     expect(view().queryByText("×1")).toBeNull();
@@ -111,13 +123,16 @@ describe("notification cards", () => {
   it("shows a compact count and keeps the row anchored during expand and collapse", () => {
     container.style.width = "320px";
     const expansion = createMessageExpansion();
-    const expand = () =>
-      view().getByRole("button", { name: "Expand repeated notification (2 occurrences)" });
-    const collapse = () =>
-      view().getByRole("button", { name: "Collapse repeated notification (2 occurrences)" });
+    const expand = () => view().getByRole("button", { name: "Expand warnings (2)" });
+    const collapse = () => view().getByRole("button", { name: "Collapse warnings (2)" });
     const notification = (
       <MessageExpansionContext.Provider value={expansion}>
-        <Notification level="warning" message={notificationText} group={repeatedNotices} />
+        <Notification
+          itemId={firstNotice.id}
+          level="warning"
+          message={notificationText}
+          group={repeatedNotices}
+        />
       </MessageExpansionContext.Provider>
     );
     const holds = mountRow(
@@ -159,6 +174,7 @@ describe("notification cards", () => {
       root.render(
         <MessageExpansionContext.Provider value={expansion}>
           <Notification
+            itemId={firstNotice.id}
             level="warning"
             message={notificationText}
             group={repeatedNotices}
@@ -171,6 +187,89 @@ describe("notification cards", () => {
     expect(getComputedStyle(view().getByText(notificationText)).textOverflow).not.toBe("ellipsis");
     expect(findRenderedMatches(container, "agent status").map(String)).toEqual(["agent status"]);
     expect(findRenderedMatches(container, "×2")).toEqual([]);
+  });
+
+  it.each([
+    "First warning line\nSecond warning line\nCheck hidden diagnostics",
+    "Check hidden diagnostics before proceeding. ".repeat(5),
+  ])("shows two lines for a long single warning until expanded", (message) => {
+    container.style.width = "320px";
+    const expansion = createMessageExpansion();
+    const holds = mountRow(
+      firstNotice.id,
+      () => expansion.isExpanded(firstNotice.id),
+      <MessageExpansionContext.Provider value={expansion}>
+        <Notification itemId={firstNotice.id} level="warning" message={message} />
+      </MessageExpansionContext.Provider>,
+    );
+    const text = container.querySelector<HTMLElement>('[data-message-text="true"]')!;
+    expect(getComputedStyle(text).webkitLineClamp).toBe("2");
+    expect(text.textContent).toBe(message.trim());
+    expect(view().queryByText("×1")).toBeNull();
+    act(() => view().getByRole("button", { name: "Expand warning" }).click());
+    expect(
+      view().getByRole("button", { name: "Collapse warning" }).getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(getComputedStyle(text).webkitLineClamp).toBe("none");
+    expect(getComputedStyle(text).userSelect).toBe("text");
+    act(() => view().getByRole("button", { name: "Collapse warning" }).click());
+    expect(getComputedStyle(text).webkitLineClamp).toBe("2");
+    expect(holds).toHaveLength(2);
+  });
+
+  it("reveals all warning bodies and counts consecutive identical bodies only once", () => {
+    const expansion = createMessageExpansion();
+    const secondText = "Connection closed Check the network logs";
+    const renderCard = (renderFullContent: boolean) => (
+      <MessageExpansionContext.Provider value={expansion}>
+        <Notification
+          itemId={firstNotice.id}
+          level="warning"
+          message={notificationText}
+          group={mixedWarningGroup}
+          renderFullContent={renderFullContent}
+        />
+      </MessageExpansionContext.Provider>
+    );
+    act(() => root.render(renderCard(false)));
+    expect(view().getByText("×3")).toBeTruthy();
+    expect(view().queryByText(secondText)).toBeNull();
+    act(() => view().getByRole("button", { name: "Expand warnings (3)" }).click());
+    expect(view().getAllByText(notificationText)).toHaveLength(1);
+    expect(view().getByText("×2")).toBeTruthy();
+    expect(getComputedStyle(view().getByText(secondText)).userSelect).toBe("text");
+    act(() => view().getByRole("button", { name: "Collapse warnings (3)" }).click());
+    expect(view().queryByText(secondText)).toBeNull();
+
+    act(() => root.render(renderCard(true)));
+    expect(findRenderedMatches(container, "network logs").map(String)).toEqual(["network logs"]);
+    expect(findRenderedMatches(container, "agent status").map(String)).toEqual(["agent status"]);
+    expect(expansion.isExpanded(firstNotice.id)).toBe(false);
+    act(() => root.render(renderCard(false)));
+    expect(view().queryByText(secondText)).toBeNull();
+  });
+
+  it("shows and highlights a match past the preview of a long single warning", () => {
+    const message = "First line\nSecond line\nHidden diagnostics";
+    const expansion = createMessageExpansion();
+    act(() =>
+      root.render(
+        <MessageExpansionContext.Provider value={expansion}>
+          <Notification
+            itemId={firstNotice.id}
+            level="warning"
+            message={message}
+            renderFullContent
+          />
+        </MessageExpansionContext.Provider>,
+      ),
+    );
+    const text = container.querySelector<HTMLElement>('[data-message-text="true"]')!;
+    expect(getComputedStyle(text).webkitLineClamp).toBe("none");
+    expect(findRenderedMatches(container, "Hidden diagnostics").map(String)).toEqual([
+      "Hidden diagnostics",
+    ]);
+    expect(expansion.isExpanded(firstNotice.id)).toBe(false);
   });
 });
 

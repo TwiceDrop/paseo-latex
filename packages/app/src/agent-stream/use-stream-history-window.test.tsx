@@ -3,6 +3,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StreamItem } from "@/types/stream";
+import type { ReadingRowReplacements } from "./reading-anchor";
 import { useStreamHistoryWindow } from "./use-stream-history-window";
 
 function message(id: string, kind: "user_message" | "assistant_message"): StreamItem {
@@ -123,6 +124,46 @@ describe("useStreamHistoryWindow", () => {
       history: [...items, message("u3", "user_message"), message("a3", "assistant_message")],
     });
     expect(result.current.start).toBe(2);
+  });
+
+  it("keeps an opened history window on the neighbor of a hidden warning and restores it", () => {
+    Object.defineProperty(globalThis, "__PASEO_E2E_WEB_MOUNTED_RECENT_STREAM_ITEMS", {
+      value: 2,
+      configurable: true,
+    });
+    const warning: StreamItem = {
+      kind: "notification",
+      sourceType: "notification",
+      id: "warning",
+      level: "warning",
+      message: "Warning",
+      turnId: "warning-turn",
+      timestamp: new Date(),
+    };
+    const items = [
+      { ...message("older", "assistant_message"), turnId: "older-turn" },
+      warning,
+      { ...message("neighbor", "assistant_message"), turnId: "neighbor-turn" },
+      message("latest", "user_message"),
+      message("latest-reply", "assistant_message"),
+    ];
+    const hidden = items.filter((item) => item !== warning);
+    const loadRemoteOlder = vi.fn();
+    const initialProps: { items: StreamItem[]; readingRowReplacements?: ReadingRowReplacements } = {
+      items,
+    };
+    const { result, rerender } = renderHook(
+      (props) => useStreamHistoryWindow({ ...props, loadRemoteOlder }),
+      { initialProps },
+    );
+    expect(result.current.start).toBe(3);
+    act(() => result.current.revealLoadedHistory(warning.id));
+    expect(items[result.current.start]?.id).toBe(warning.id);
+
+    rerender({ items: hidden, readingRowReplacements: new Map([[warning.id, "neighbor"]]) });
+    expect(hidden[result.current.start]?.id).toBe("neighbor");
+    rerender({ items });
+    expect(items[result.current.start]?.id).toBe(warning.id);
   });
 
   it("restarts at a recent window when an item replacement removes the boundary", () => {

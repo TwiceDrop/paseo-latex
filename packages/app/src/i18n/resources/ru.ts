@@ -135,6 +135,10 @@ export const ru: TranslationResources = {
     },
   },
   composer: {
+    warningVisibility: {
+      hide: "Скрыть предупреждения в чате",
+      show: "Показать предупреждения в чате",
+    },
     placeholders: {
       desktop: "Напишите агенту сообщение, отметьте @files или используйте /commands и /skills.",
       mobile: "Сообщение,@files,/commands",
@@ -261,6 +265,12 @@ export const ru: TranslationResources = {
     empty: "Начните общаться с этим агентом...",
     scrollToBottom: "Прокрутить вниз",
     historyLoadFailed: "Не удалось загрузить историю агента",
+    warningNotification: {
+      expand: "Развернуть предупреждение",
+      collapse: "Свернуть предупреждение",
+      expandGroup: "Развернуть предупреждения ({{total}})",
+      collapseGroup: "Свернуть предупреждения ({{total}})",
+    },
     repeatedNotification: {
       expand: "Развернуть повторяющееся уведомление ({{total}})",
       collapse: "Свернуть повторяющееся уведомление ({{total}})",

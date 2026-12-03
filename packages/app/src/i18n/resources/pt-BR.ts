@@ -135,6 +135,10 @@ export const ptBR: TranslationResources = {
     },
   },
   composer: {
+    warningVisibility: {
+      hide: "Ocultar avisos do chat",
+      show: "Mostrar avisos do chat",
+    },
     placeholders: {
       desktop: "Envie uma mensagem ao agente, marque @files ou use /commands e /skills",
       mobile: "Mensagem, @files, /commands",
@@ -260,6 +264,12 @@ export const ptBR: TranslationResources = {
     empty: "Comece a conversar com este agente...",
     scrollToBottom: "Rolar para o fim",
     historyLoadFailed: "Não foi possível carregar o histórico do agente",
+    warningNotification: {
+      expand: "Expandir aviso",
+      collapse: "Recolher aviso",
+      expandGroup: "Expandir avisos ({{total}})",
+      collapseGroup: "Recolher avisos ({{total}})",
+    },
     repeatedNotification: {
       expand: "Expandir notificação repetida ({{total}} vezes)",
       collapse: "Recolher notificação repetida ({{total}} vezes)",

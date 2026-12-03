@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getStreamItemMessageId, type StreamItem } from "@/types/stream";
 import { useStableEvent } from "@/hooks/use-stable-event";
+import type { ReadingRowReplacements } from "./reading-anchor";
 import {
   findInitialMountedWindowStart,
   findMountedWindowStart,
@@ -57,6 +58,7 @@ export function useStreamHistoryWindow(input: {
   items: StreamItem[];
   loadRemoteOlder: (background: boolean) => boolean | Promise<boolean>;
   limitInitialMount?: boolean;
+  readingRowReplacements?: ReadingRowReplacements;
 }) {
   const { items, loadRemoteOlder } = input;
   const [initialMount, setInitialMount] = useState(input.limitInitialMount === true);
@@ -74,9 +76,22 @@ export function useStreamHistoryWindow(input: {
     initialized: items.length > 0,
   }));
   const boundaryItemId = window.boundaryItemId;
-  const boundaryIndex = useMemo(
+  const originalBoundaryIndex = useMemo(
     () => (boundaryItemId === null ? -1 : items.findIndex((item) => item.id === boundaryItemId)),
     [boundaryItemId, items],
+  );
+  // A hidden boundary can still stand at its replacement. Keep its ID so showing
+  // warnings again brings the original row back into the same history window.
+  const replacementId =
+    originalBoundaryIndex < 0 && boundaryItemId !== null
+      ? input.readingRowReplacements?.get(boundaryItemId)
+      : undefined;
+  const boundaryIndex = useMemo(
+    () =>
+      replacementId === undefined
+        ? originalBoundaryIndex
+        : items.findIndex((item) => item.id === replacementId),
+    [items, originalBoundaryIndex, replacementId],
   );
   let start = initialStart;
   if (window.initialized) {

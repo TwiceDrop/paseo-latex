@@ -1,10 +1,14 @@
 import React from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Scan } from "lucide-react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentOptionControl } from "@getpaseo/protocol/agent-types";
 import type { ToastApi } from "@/components/toast-host";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
+import { APP_SETTINGS_KEY } from "@/hooks/use-settings";
+import { ChatWarningsToggle } from "./chat-warnings-toggle";
 import { ComposerControls, type ComposerControlItem } from "./composer-control";
 import { useAgentControlItems } from "./control-items";
 import { resolveComposerControlPresentation } from "./layout";
@@ -52,6 +56,49 @@ function renderControls(items: ComposerControlItem[], surface: "toolbar" | "shee
 }
 
 describe("ComposerControls", () => {
+  it("toggles chat warnings and restores the saved state when the composer remounts", async () => {
+    const before = await AsyncStorage.getItem(APP_SETTINGS_KEY);
+    const initialClient = new QueryClient();
+    const reopenedClient = new QueryClient();
+    const mount = (client: QueryClient) =>
+      render(
+        <QueryClientProvider client={client}>
+          <ToastApiProvider api={createToast()}>
+            <ChatWarningsToggle />
+          </ToastApiProvider>
+        </QueryClientProvider>,
+      );
+    async function expectStored(hidden: boolean) {
+      await waitFor(async () => {
+        expect(JSON.parse((await AsyncStorage.getItem(APP_SETTINGS_KEY)) ?? "{}")).toMatchObject({
+          hideChatWarnings: hidden,
+          vimKeybindings: true,
+        });
+      });
+    }
+    try {
+      await AsyncStorage.setItem(APP_SETTINGS_KEY, JSON.stringify({ vimKeybindings: true }));
+      const initial = mount(initialClient);
+      const hide = screen.getByRole("button", { name: "Hide chat warnings" });
+      await waitFor(() => expect(hide.getAttribute("aria-disabled")).not.toBe("true"));
+      fireEvent.click(hide);
+      await screen.findByRole("button", { name: "Show chat warnings" });
+      await expectStored(true);
+      initial.unmount();
+
+      mount(reopenedClient);
+      fireEvent.click(await screen.findByRole("button", { name: "Show chat warnings" }));
+      await screen.findByRole("button", { name: "Hide chat warnings" });
+      await expectStored(false);
+    } finally {
+      cleanup();
+      initialClient.clear();
+      reopenedClient.clear();
+      if (before === null) await AsyncStorage.removeItem(APP_SETTINGS_KEY);
+      else await AsyncStorage.setItem(APP_SETTINGS_KEY, before);
+    }
+  });
+
   it("shows a select's chosen label, or only its icon when asked", () => {
     const select: ComposerControlItem = {
       ...base,

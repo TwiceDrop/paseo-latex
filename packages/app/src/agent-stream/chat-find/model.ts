@@ -1,6 +1,6 @@
 import type { AgentTimelineSearchPayload } from "@getpaseo/client/internal/daemon-client";
-import type { StreamItem } from "@/types/stream";
-import type { NotificationRowIds } from "../notification-groups";
+import type { NotificationItem, StreamItem } from "@/types/stream";
+import { notificationMessageRuns, type NotificationRowIds } from "../notification-groups";
 import { findPattern } from "./pattern";
 
 /**
@@ -85,6 +85,7 @@ export class ChatFindModel {
   private historyListeners = new Set<() => void>();
   private items: StreamItem[] = [];
   private notificationRowIds: NotificationRowIds | undefined;
+  private hideChatWarnings = false;
   private epoch: string | null = null;
   private resultEpoch: string | null = null;
   private locations: Location[] = [];
@@ -184,6 +185,7 @@ export class ChatFindModel {
     epoch: string | null,
     items: StreamItem[],
     notificationRowIds?: NotificationRowIds,
+    hideChatWarnings = false,
   ) {
     if (
       this.resultEpoch !== null &&
@@ -196,26 +198,55 @@ export class ChatFindModel {
     this.epoch = epoch;
     this.items = items;
     this.notificationRowIds = notificationRowIds;
+    const visibilityChanged = this.hideChatWarnings !== hideChatWarnings;
+    this.hideChatWarnings = hideChatWarnings;
+    if (
+      visibilityChanged &&
+      this.state.open &&
+      this.state.query.trim() &&
+      this.state.phase !== "error"
+    ) {
+      this.retry();
+    }
     this.historyListeners.forEach((listener) => listener());
   }
   private displayedNotificationId(id: string): string | undefined {
     return this.notificationRowIds ? this.notificationRowIds.get(id) : id;
   }
   private addLoadedNotifications() {
-    // Host search covers prompts and responses. Include the locally loaded notice
-    // rows as displayed, counting a repeated notification once per group.
+    // Host search covers prompts and responses. Count across all displayed warning
+    // bodies in one card so the viewport can navigate its occurrences in order.
     const pattern = findPattern(this.state.query);
     let seq = 0;
+    const groups = new Map<
+      string,
+      { items: NotificationItem[]; seq: number; hasCursor: boolean }
+    >();
     const locations: NotificationLocation[] = [];
     for (const item of this.items) {
       const cursor = item.timelineCursor;
       if (cursor && cursor.epoch !== this.resultEpoch) continue;
       if (cursor) seq = cursor.seq;
-      if (item.kind !== "notification" || this.displayedNotificationId(item.id) !== item.id)
-        continue;
-      const count = [...item.message.matchAll(pattern)].length;
+      if (item.kind !== "notification") continue;
+      const host = this.displayedNotificationId(item.id);
+      if (host === undefined) continue;
+      const group = groups.get(host);
+      if (group) group.items.push(item);
+      else groups.set(host, { items: [item], seq, hasCursor: !!cursor });
+    }
+    for (const [itemId, group] of groups) {
+      const count = notificationMessageRuns(group.items).reduce(
+        (total, { item }) => total + [...item.message.matchAll(pattern)].length,
+        0,
+      );
       if (count > 0) {
-        locations.push({ role: "notification", itemId: item.id, seq, hasCursor: !!cursor, count });
+        locations.push({
+          role: "notification",
+          itemId,
+          seq: group.seq,
+          hasCursor: group.hasCursor,
+          count,
+        });
       }
     }
     if (locations.length) {

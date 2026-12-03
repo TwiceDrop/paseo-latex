@@ -1,7 +1,10 @@
 import { UserMessageAttachments } from "./user-message/attachments";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
 import { useMessageExpanded } from "@/agent-stream/message-expansion-context";
-import type { NotificationGroup } from "@/agent-stream/notification-groups";
+import {
+  notificationMessageRuns,
+  type NotificationGroup,
+} from "@/agent-stream/notification-groups";
 import { MessagePreview, MessageSender } from "@/components/user-message";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { AssistantForkMenu, type AssistantForkTarget } from "@/components/assistant-fork-menu";
@@ -1264,6 +1267,7 @@ export const SpeakMessage = memo(function SpeakMessage({
 });
 
 interface NotificationProps {
+  itemId: string;
   level: "info" | "warning" | "error";
   message: string;
   disableOuterSpacing?: boolean;
@@ -1318,6 +1322,16 @@ const notificationStylesheet = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
     paddingVertical: 12,
+    gap: theme.spacing[1],
+  },
+  groupMessageRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: theme.spacing[2],
+  },
+  groupMessage: {
+    flex: 1,
+    minWidth: 0,
   },
   groupIcon: {
     marginTop: 12,
@@ -1349,19 +1363,40 @@ const notificationStylesheet = StyleSheet.create((theme) => ({
   },
 }));
 
-function RepeatedNotification({
+const WARNING_PREVIEW_LENGTH = 160;
+
+const notificationToggleLabels = {
+  warning: {
+    expand: "agentStream.warningNotification.expand",
+    collapse: "agentStream.warningNotification.collapse",
+  },
+  warningGroup: {
+    expand: "agentStream.warningNotification.expandGroup",
+    collapse: "agentStream.warningNotification.collapseGroup",
+  },
+  repeated: {
+    expand: "agentStream.repeatedNotification.expand",
+    collapse: "agentStream.repeatedNotification.collapse",
+  },
+} as const;
+
+function NotificationDisclosure({
+  itemId,
+  level,
   group,
   message,
   children,
   renderFullContent,
 }: {
-  group: NotificationGroup;
+  itemId: string;
+  level: NotificationProps["level"];
+  group?: NotificationGroup;
   message: string;
   children: ReactNode;
   renderFullContent: boolean;
 }) {
   const { t } = useTranslation();
-  const { expanded, toggle } = useMessageExpanded(group.items[0]!.id);
+  const { expanded, toggle } = useMessageExpanded(itemId);
   const hold = useDisclosureHold();
   const toggleExpanded = useCallback(() => hold(toggle), [hold, toggle]);
   const accessibilityState = useMemo(() => ({ expanded }), [expanded]);
@@ -1370,8 +1405,21 @@ function RepeatedNotification({
     [expanded],
   );
   const full = expanded || renderFullContent;
+  const grouped = group !== undefined && group.count > 1;
+  const previewLines = grouped ? 1 : 2;
+  const count = grouped ? group.count : 1;
+  const labels = grouped
+    ? notificationToggleLabels[level === "warning" ? "warningGroup" : "repeated"]
+    : notificationToggleLabels.warning;
+  const runs = useMemo(
+    () =>
+      full && group && group.count > 1
+        ? notificationMessageRuns(group.items)
+        : [{ item: { id: itemId, message }, count: 1 }],
+    [full, group, itemId, message],
+  );
   let details: string | null = null;
-  if (expanded) {
+  if (expanded && grouped) {
     const first = formatMessageTimestamp(group.items[0]!.timestamp);
     const last = formatMessageTimestamp(group.items.at(-1)!.timestamp);
     details = t("agentStream.repeatedNotification.details", {
@@ -1383,30 +1431,32 @@ function RepeatedNotification({
     <View style={[notificationStylesheet.groupContent, notificationStylesheet.row]}>
       <View style={notificationStylesheet.groupIcon}>{children}</View>
       <View style={notificationStylesheet.groupText}>
-        <Text
-          dataSet={MESSAGE_TEXT_DATASET}
-          style={notificationStylesheet.messageText}
-          numberOfLines={full ? undefined : 1}
-          selectable={full}
-        >
-          {full ? message : message.trim()}
-        </Text>
+        {runs.map(({ item, count: repeats }) => (
+          <View key={item.id} style={notificationStylesheet.groupMessageRow}>
+            <Text
+              dataSet={MESSAGE_TEXT_DATASET}
+              style={[notificationStylesheet.messageText, notificationStylesheet.groupMessage]}
+              numberOfLines={full ? undefined : previewLines}
+              selectable={full}
+            >
+              {full ? item.message : item.message.trim()}
+            </Text>
+            {runs.length > 1 && repeats > 1 ? (
+              <Text style={notificationStylesheet.groupCount}>×{repeats}</Text>
+            ) : null}
+          </View>
+        ))}
         {details ? <Text style={notificationStylesheet.groupDetails}>{details}</Text> : null}
       </View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={t(
-          expanded
-            ? "agentStream.repeatedNotification.collapse"
-            : "agentStream.repeatedNotification.expand",
-          { total: group.count },
-        )}
+        accessibilityLabel={t(expanded ? labels.collapse : labels.expand, { total: count })}
         accessibilityState={accessibilityState}
         {...webAccessibility}
         onPress={toggleExpanded}
         style={notificationStylesheet.groupButton}
       >
-        <Text style={notificationStylesheet.groupCount}>×{group.count}</Text>
+        {grouped ? <Text style={notificationStylesheet.groupCount}>×{count}</Text> : null}
         <View style={expanded && notificationStylesheet.expandedGroupChevron}>
           <ThemedNotificationChevronDown size={14} uniProps={foregroundMutedColorMapping} />
         </View>
@@ -1416,6 +1466,7 @@ function RepeatedNotification({
 }
 
 export const Notification = memo(function Notification({
+  itemId,
   level,
   message,
   disableOuterSpacing,
@@ -1458,12 +1509,21 @@ export const Notification = memo(function Notification({
       <IconComponent size={16} uniProps={config.iconColorMapping} />
     </View>
   );
+  const canExpand =
+    (group !== undefined && group.count > 1) ||
+    (level === "warning" && (message.length > WARNING_PREVIEW_LENGTH || /[\r\n]/.test(message)));
   return (
     <View style={containerStyle}>
-      {group && group.count > 1 ? (
-        <RepeatedNotification group={group} message={message} renderFullContent={renderFullContent}>
+      {canExpand ? (
+        <NotificationDisclosure
+          itemId={itemId}
+          level={level}
+          group={group}
+          message={message}
+          renderFullContent={renderFullContent}
+        >
           {icon}
-        </RepeatedNotification>
+        </NotificationDisclosure>
       ) : (
         <View style={notificationStylesheet.content}>
           <View style={notificationStylesheet.row}>

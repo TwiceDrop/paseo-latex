@@ -12,6 +12,7 @@ export interface ChatFindProps {
   epoch: string | null;
   items: StreamItem[];
   notificationRowIds: NotificationRowIds;
+  hideChatWarnings: boolean;
   viewportRef: RefObject<StreamViewportHandle | null>;
   revealLoadedMessage(messageId: string): boolean;
   visibleMessageIds: MountedMessageIds;

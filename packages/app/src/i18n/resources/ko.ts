@@ -134,6 +134,10 @@ export const ko: TranslationResources = {
     },
   },
   composer: {
+    warningVisibility: {
+      hide: "채팅 경고 숨기기",
+      show: "채팅 경고 표시",
+    },
     placeholders: {
       desktop: "에이전트에게 메시지를 보내거나 @files 태그, /commands, /skills를 사용하세요",
       mobile: "메시지, @files, /commands",
@@ -259,6 +263,12 @@ export const ko: TranslationResources = {
     empty: "이 에이전트와 대화를 시작하세요...",
     scrollToBottom: "맨 아래로 스크롤",
     historyLoadFailed: "에이전트 기록을 로드할 수 없습니다.",
+    warningNotification: {
+      expand: "경고 펼치기",
+      collapse: "경고 접기",
+      expandGroup: "경고 펼치기({{total}}개)",
+      collapseGroup: "경고 접기({{total}}개)",
+    },
     repeatedNotification: {
       expand: "반복 알림 펼치기 ({{total}}회)",
       collapse: "반복 알림 접기 ({{total}}회)",

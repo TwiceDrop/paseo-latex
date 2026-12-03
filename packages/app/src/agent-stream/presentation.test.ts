@@ -213,8 +213,8 @@ describe("repeated notification presentation", () => {
   it("keeps a cross-turn group visible between folded turns and preserves the reading anchor", () => {
     const timestamp = new Date(0);
     const first = { ...notification(1, "warning", "Retry later"), turnId: "old-turn" };
-    const second = { ...notification(2, "warning", "Retry later"), turnId: "new-turn" };
-    const third = { ...notification(3, "warning", "Retry later"), turnId: "new-turn" };
+    const second = { ...notification(2, "warning", "Check connection"), turnId: "new-turn" };
+    const third = { ...notification(3, "warning", "Check connection"), turnId: "new-turn" };
     const previousTurn: StreamItem[] = [
       { kind: "user_message", id: "old-prompt", text: "First", timestamp, turnId: "old-turn" },
       { ...toolCall("old", "Bash"), turnId: "old-turn" },
@@ -248,6 +248,7 @@ describe("repeated notification presentation", () => {
       "new-reply",
     ]);
     expect(folded.notificationGroupsByHostId.get(first.id)?.count).toBe(3);
+    expect(folded.notificationGroupsByHostId.get(first.id)?.items).toEqual([first, second, third]);
     expect(folded.readingRowReplacements.get(second.id)).toBe(first.id);
     expect(folded.readingRowReplacements.get("tool-old")).toBe("old-prompt");
     expect(folded.readingRowReplacements.get("tool-new")).toBe("new-prompt");
@@ -384,7 +385,7 @@ describe("repeated notification presentation", () => {
   it("extends the retained host across the live boundary and completion without another row", () => {
     const first = { ...notification(1, "warning", "Retry later"), turnId: "old-turn" };
     const second = { ...notification(2, "warning", "Retry later"), turnId: "old-turn" };
-    const third = { ...notification(3, "warning", "Retry later"), turnId: "new-turn" };
+    const third = { ...notification(3, "warning", "Check connection"), turnId: "new-turn" };
     const present = createStreamPresentation();
     const input = { ...presentationOptions, tail: [first, second], head: [], transform: undefined };
     const initial = present(input);
@@ -400,6 +401,61 @@ describe("repeated notification presentation", () => {
     const complete = present({ ...input, tail: [first, second, third], isTurnActive: false });
     expect(complete.tail.map((item) => item.id)).toEqual([first.id]);
     expect(complete.notificationGroupsByHostId.get(first.id)?.count).toBe(3);
+  });
+
+  it("hides only warnings, preserves intervening boundaries and remaps reading anchors", () => {
+    const tail = [
+      notification(1, "info", "Same info"),
+      notification(2, "warning", "Retry later"),
+      notification(3, "warning", "Check connection"),
+      notification(4, "info", "Same info"),
+      notification(5, "warning", "Reconnecting"),
+    ];
+    const head = [
+      notification(6, "warning", "Still reconnecting"),
+      notification(7, "error", "Access denied"),
+      notification(8, "warning", "Retry manually"),
+    ];
+    const present = createStreamPresentation();
+    const input = {
+      ...presentationOptions,
+      display: "collapseTurns" as const,
+      tail,
+      head,
+      transform: undefined,
+    };
+    const shown = present(input);
+    const hidden = present({ ...input, hideChatWarnings: true });
+    expect(hidden.tail).toEqual([tail[0], tail[3]]);
+    expect(hidden.head).toEqual([head[1]]);
+    expect(hidden.readingRowReplacements.get("notice-2")).toBe("notice-4");
+    expect(hidden.readingRowReplacements.get("notice-3")).toBe("notice-4");
+    expect(hidden.readingRowReplacements.get("notice-5")).toBe("notice-7");
+    expect(hidden.readingRowReplacements.get("notice-6")).toBe("notice-7");
+    expect(hidden.readingRowReplacements.get("notice-8")).toBe("notice-7");
+    const anchor = createReadingAnchor();
+    anchor.reconcile(40, [{ id: "notice-2", top: 60, height: 60 }]);
+    expect(
+      anchor.reconcile(
+        40,
+        [{ id: "notice-4", top: 50, height: 60 }],
+        false,
+        hidden.readingRowReplacements,
+      ),
+    ).toBe(30);
+    expect(anchor.getRowId()).toBe("notice-4");
+    expect(hidden.notificationRowIds.get("notice-6")).toBeUndefined();
+    expect(hidden.notificationRowIds.get("notice-7")).toBe("notice-7");
+    expect(present({ ...input, hideChatWarnings: true }).tail).toBe(hidden.tail);
+    expect(
+      present({ ...input, head: [], hideChatWarnings: true }).readingRowReplacements.get(
+        "notice-5",
+      ),
+    ).toBe("notice-4");
+    expect(present(input).tail).toEqual(shown.tail);
+    expect(present(input).head).toEqual(shown.head);
+    expect(tail).toHaveLength(5);
+    expect(head).toHaveLength(3);
   });
 
   it("maps a previous host onto the earlier notification after loading the preceding page", () => {

@@ -135,6 +135,10 @@ export const es: TranslationResources = {
     },
   },
   composer: {
+    warningVisibility: {
+      hide: "Ocultar advertencias del chat",
+      show: "Mostrar advertencias del chat",
+    },
     placeholders: {
       desktop: "Envíe un mensaje al agente, etiquete@fileso use/commandsy/skills",
       mobile: "Mensaje,@files,/commands",
@@ -261,6 +265,12 @@ export const es: TranslationResources = {
     empty: "Comience a chatear con este agente...",
     scrollToBottom: "Desplazarse hacia abajo",
     historyLoadFailed: "No se pudo cargar el historial del agente",
+    warningNotification: {
+      expand: "Expandir advertencia",
+      collapse: "Contraer advertencia",
+      expandGroup: "Expandir advertencias ({{total}})",
+      collapseGroup: "Contraer advertencias ({{total}})",
+    },
     repeatedNotification: {
       expand: "Expandir notificación repetida ({{total}} veces)",
       collapse: "Contraer notificación repetida ({{total}} veces)",

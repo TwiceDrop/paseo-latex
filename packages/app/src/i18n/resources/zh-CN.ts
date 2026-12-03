@@ -152,6 +152,10 @@ export const zhCN: TranslationResources = {
     },
   },
   composer: {
+    warningVisibility: {
+      hide: "隐藏聊天警告",
+      show: "显示聊天警告",
+    },
     placeholders: {
       desktop: "给 Agent 发消息，标记 @files，或使用 /commands 和 /skills",
       mobile: "发消息，@files，/commands",
@@ -277,6 +281,12 @@ export const zhCN: TranslationResources = {
     empty: "开始和这个 Agent 对话...",
     scrollToBottom: "滚动到底部",
     historyLoadFailed: "无法加载智能体历史记录",
+    warningNotification: {
+      expand: "展开警告",
+      collapse: "收起警告",
+      expandGroup: "展开警告（{{total}} 条）",
+      collapseGroup: "收起警告（{{total}} 条）",
+    },
     repeatedNotification: {
       expand: "展开重复通知（共 {{total}} 次）",
       collapse: "收起重复通知（共 {{total}} 次）",

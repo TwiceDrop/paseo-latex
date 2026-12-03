@@ -150,6 +150,10 @@ export const en = {
     },
   },
   composer: {
+    warningVisibility: {
+      hide: "Hide chat warnings",
+      show: "Show chat warnings",
+    },
     placeholders: {
       desktop: "Message the agent, tag @files, or use /commands and /skills",
       mobile: "Message, @files, /commands",
@@ -275,6 +279,12 @@ export const en = {
     empty: "Start chatting with this agent...",
     scrollToBottom: "Scroll to bottom",
     historyLoadFailed: "Couldn't load agent history",
+    warningNotification: {
+      expand: "Expand warning",
+      collapse: "Collapse warning",
+      expandGroup: "Expand warnings ({{total}})",
+      collapseGroup: "Collapse warnings ({{total}})",
+    },
     repeatedNotification: {
       expand: "Expand repeated notification ({{total}} occurrences)",
       collapse: "Collapse repeated notification ({{total}} occurrences)",
