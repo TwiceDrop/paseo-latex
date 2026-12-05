@@ -202,7 +202,8 @@ test.describe("Agent timeline resume", () => {
       });
 
       await test.step("display-only cached reload shows Updating messages until the overdue tail arrives", async () => {
-        await scrollTimelineUntilOlderHistoryIsReachable(page, agent.newestOlderPagePrompt);
+        // Load enough history to exceed the persisted timeline limit.
+        await scrollTimelineUntilOlderHistoryIsReachable(page, agent.oldestPrompt);
         await waitForDisplayOnlyTimelineCache(page, agent);
 
         const requests = rememberTimelineRequestCounts(gate, agent.agentId);
