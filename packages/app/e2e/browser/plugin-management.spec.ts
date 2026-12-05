@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import overviewCorpus from "../../../protocol/tests/fixtures/plugin-overview.json";
+import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import { pluginRequirements } from "../support/helpers/plugin-fixture";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -559,6 +560,7 @@ async function installLocalPluginWithStatusExamples(
 
   const catalog = observePluginCatalog(page);
   await gotoAppShell(page);
+  await approveClientPluginsInUi(page, ["failed-preview-plugin"]);
   await openPluginSettings(page);
   await catalog.waitForInitialFetch();
   await expectPluginFailed(page, "failed-preview-plugin");
@@ -573,6 +575,7 @@ async function installLocalPluginWithStatusExamples(
   await openSourceInstall(page);
   await expectPluginSourceDocsOpen(page);
   await submitSourceInstall(page, directory);
+  await approveClientPluginsInUi(page, ["e2e-plugin"]);
   await expectSourceInstalled(page, "e2e-plugin");
   await expectPluginOn(page, "e2e-plugin");
   await expectPluginHealthy(page, "e2e-plugin");
@@ -664,6 +667,7 @@ async function toggleRemoveAndReinstallLocalPlugin(page: Page, directory: string
   await expectPluginRemoved(page, "e2e-plugin");
 
   await installFromSource(page, directory, "e2e-plugin");
+  await approveClientPluginsInUi(page, ["e2e-plugin"]);
   await expectPluginOn(page, "e2e-plugin");
   await gotoAppShell(page);
   await openContribution(page, "Plugin v3", "Plugin v3 cleanup 7");
@@ -718,6 +722,10 @@ async function retryGitInstallAndInspectRows(
   await capturePluginInstallForm(page, testInfo, "compact-error");
 
   await submitSourceInstall(page, pathToFileURL(repository).href);
+  await approveClientPluginsInUi(page, [
+    "compact-plugin-with-a-realistically-long-name",
+    "git-e2e-plugin",
+  ]);
   await expectSourceInstalled(page, "git-e2e-plugin");
   await expectPluginsOn(page);
   await expectPluginOn(page, "git-e2e-plugin");
@@ -783,6 +791,7 @@ async function prepareLegacyPluginHost(
     pluginGitManagement: true,
   });
   await gotoAppShell(page);
+  await approveClientPluginsInUi(page, ["legacy-source-plugin"]);
   await openPluginSettings(page);
 
   return directory;
@@ -965,6 +974,7 @@ test("keeps Reload pending past a minute while the plugin queue is busy", async 
   // Plugins on is a precondition here, not the subject: set it through the daemon.
   await client.patchDaemonConfig({ pluginsEnabled: true });
   await client.installPluginSource({ source: pluginDirectory });
+  await approveClientPluginsInUi(page, ["e2e-plugin"]);
   // Installed before Plugins opens, so it opens on the Installed tab.
   await openPluginSettings(page);
   await expectPluginOn(page, "e2e-plugin");
@@ -987,6 +997,7 @@ test("keeps Reload pending past a minute while the plugin queue is busy", async 
     await capturePluginSurface(page, testInfo, "plugin-reload-past-deadline.png");
 
     await queue.release();
+    await approveClientPluginsInUi(page, ["gated-build-plugin"]);
     // The daemon's answer only arrives once the plugin really started again.
     await reload.waitForResponse();
     expect(reload.requestCount()).toBe(1);

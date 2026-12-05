@@ -59,7 +59,11 @@ function installProbe(
       return function() {};
     } };
   })`;
-  const evaluated = runPluginClientBundle("probe-plugin", clientBundle, runtime);
+  const evaluated = runPluginClientBundle(
+    { serverId: "test-host", pluginId: "probe-plugin" },
+    clientBundle,
+    runtime,
+  );
   return {
     ...evaluated,
     serverId: "host-1",
@@ -148,7 +152,7 @@ function notification(
     level,
     message,
     timestamp: new Date(seq * 1000),
-    timelineCursor: { epoch: "epoch", seq },
+    timelineCursor: { epoch: "epoch", seq, anchorSeq: seq },
   };
 }
 
@@ -659,7 +663,7 @@ describe("stream presentation through installed plugins", () => {
     const source = harness.source();
     const live = source.head[0];
     if (live?.kind !== "assistant_message") throw new Error("Expected a live assistant message");
-    const canonical = { ...live, timelineCursor: { epoch: "epoch-1", seq: 42 } };
+    const canonical = { ...live, timelineCursor: { epoch: "epoch-1", seq: 42, anchorSeq: 42 } };
     const present = createStreamPresentation();
     present({ ...presentationOptions, tail: [], head: [live], transform: undefined });
     const repointed = rows(
@@ -669,7 +673,7 @@ describe("stream presentation through installed plugins", () => {
       {
         id: streamed[0]!.id,
         text: "Streamed answer",
-        timelineCursor: { epoch: "epoch-1", seq: 42 },
+        timelineCursor: { epoch: "epoch-1", seq: 42, anchorSeq: 42 },
       },
     ]);
   });
@@ -856,7 +860,7 @@ describe("timeline presentation", () => {
         messageId: "provider-message",
         clientMessageId: "client-message",
         turnId: "turn-1",
-        timelineCursor: { epoch: "epoch", seq: 12 },
+        timelineCursor: { epoch: "epoch", seq: 12, anchorSeq: 12 },
       });
       const presentMessage = () =>
         present({

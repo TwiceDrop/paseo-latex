@@ -56,6 +56,7 @@ export function ChatFind({
   agentId,
   serverId,
   epoch,
+  rewindSeq,
   items,
   notificationRowIds,
   hideChatWarnings,
@@ -97,8 +98,8 @@ export function ChatFind({
   );
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
   useEffect(() => {
-    model.updateHistory(epoch, items, notificationRowIds, hideChatWarnings);
-  }, [model, epoch, items, notificationRowIds, hideChatWarnings]);
+    model.updateHistory(epoch, items, rewindSeq, notificationRowIds, hideChatWarnings);
+  }, [model, epoch, items, rewindSeq, notificationRowIds, hideChatWarnings]);
   useEffect(() => () => model.close(), [model]);
   useEffect(() => {
     if (!active) model.close();

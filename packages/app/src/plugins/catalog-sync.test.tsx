@@ -8,14 +8,19 @@ import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import appPackage from "../../package.json";
 import { PluginCatalogSync } from "./catalog-sync";
 import { useSetDevicePluginAllowed } from "./device-blocks";
+import { pluginExecutionApprovals } from "./execution-approval";
 import { pluginRegistry } from "./registry";
+import * as evaluation from "./uncaught-errors";
 
 vi.mock("@/updates/latex-distribution", () => ({ isLatexBuild: true }));
 vi.mock("@/contexts/voice-context", () => {
   const audio = { play: async () => 0 };
   return { useVoiceAudioEngineOptional: () => audio };
 });
-vi.mock("@/runtime/host-features", () => ({ useHostFeatureAvailability: () => true }));
+vi.mock("@/runtime/host-features", () => ({
+  useHostFeatureAvailability: () => true,
+  useHostFeature: () => false,
+}));
 vi.mock("@/runtime/host-runtime", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/runtime/host-runtime")>()),
   useHostRuntimeIsConnected: () => true,
@@ -24,6 +29,7 @@ vi.mock("./client-runtime", () => ({ createPluginClientRuntime: () => ({}) }));
 
 afterEach(async () => {
   cleanup();
+  pluginExecutionApprovals.clearHost("personal-host");
   await AsyncStorage.clear();
   vi.restoreAllMocks();
 });
@@ -50,7 +56,7 @@ it("opens the catalog only on local opt-in and ignores a response delivered afte
     { id: "other", clientBundle: otherBundle, requirements },
   ];
   const fetch = vi.spyOn(client, "getPluginCatalog").mockResolvedValue(catalog);
-  const evaluate = vi.spyOn(globalThis, "eval");
+  const evaluate = vi.spyOn(evaluation, "evaluatePluginSource");
   const remove = vi.spyOn(pluginRegistry, "removeHost");
   const queryClient = new QueryClient();
   function Wrapper({ children }: PropsWithChildren) {
@@ -71,15 +77,20 @@ it("opens the catalog only on local opt-in and ignores a response delivered afte
   await waitFor(() => expect(pluginRegistry.getCatalogStatus(serverId)).toBe("ready"));
   expect(observe).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
-  expect(evaluate).not.toHaveBeenCalledWith(bundle);
+  expect(evaluate).not.toHaveBeenCalled();
   expect(remove).toHaveBeenCalledWith(serverId);
+
+  // The official approval store cannot bypass this device's opt-in policy.
+  pluginExecutionApprovals.setDecision(serverId, "reports", "approved");
+  pluginRegistry.installCatalog(serverId, catalog, { client, audio: { play: async () => 0 } });
+  expect(pluginRegistry.getSnapshot()).toEqual([]);
+  expect(evaluate).not.toHaveBeenCalled();
 
   await act(() => settings.result.current.mutateAsync(true));
   await waitFor(() => expect(pluginRegistry.getSnapshot().map((p) => p.id)).toEqual(["reports"]));
   expect(observe).toHaveBeenCalledOnce();
   expect(fetch).toHaveBeenCalledOnce();
-  expect(evaluate).toHaveBeenCalledWith(bundle);
-  expect(evaluate).not.toHaveBeenCalledWith(otherBundle);
+  expect(evaluate).toHaveBeenCalledExactlyOnceWith(bundle, expect.any(Object));
   const [installed] = pluginRegistry.getSnapshot();
   remove.mockClear();
   await act(() => settings.result.current.mutateAsync(false));
@@ -100,7 +111,6 @@ it("opens the catalog only on local opt-in and ignores a response delivered afte
     await pending.promise;
   });
   expect(pluginRegistry.getSnapshot()).toEqual([]);
-  expect(evaluate).not.toHaveBeenCalledWith(bundle);
-  expect(evaluate).not.toHaveBeenCalledWith(otherBundle);
+  expect(evaluate).not.toHaveBeenCalled();
   expect(pluginRegistry.getCatalogStatus(serverId)).toBe("ready");
 });

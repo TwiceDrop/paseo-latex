@@ -1,18 +1,76 @@
 import { readFileSync } from "node:fs";
+import { parseMarkdown } from "react-native-enriched-markdown/src/web/parseMarkdown";
+import { recognizeTextLinks } from "react-native-enriched-markdown/src/web/recognizeTextLinks";
+import type { ASTNode } from "react-native-enriched-markdown/src/web/types";
+import { describe, expect, it } from "vitest";
+import { prepareMarkdownSource } from "./source";
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { describe, expect, it, vi } from "vitest";
-import { createStreamingMarkdownBoundary, splitStreamingMarkdown } from "./streaming";
+import {
+  createStreamingMarkdownSplitter,
+  createStreamingMarkdownStabilizer,
+  PENDING_MARKDOWN_LINK,
+  stabilizeStreamingMarkdown,
+} from "./streaming";
 
-vi.mock("mdast-util-from-markdown", { spy: true });
+/** Feeds each prefix of `source` to one splitter, the way a streaming message grows. */
+function streamSplits(source: string, step = 1) {
+  const split = createStreamingMarkdownSplitter();
+  const splits: { text: string; parts: string[]; head: string; tail: string }[] = [];
+  for (let end = 0; end <= source.length; end += step) {
+    const text = source.slice(0, end);
+    const { head, tail } = split(text);
+    splits.push({ text, parts: head, head: head.join(""), tail });
+  }
+  return splits;
+}
 
-describe("native streaming Markdown", () => {
-  it("keeps completed messages together for selection", () => {
-    const text = "First.\n\nSecond.\n\nThird.";
-    expect(splitStreamingMarkdown(text, false)).toEqual({ head: text, tail: "" });
-  });
+function splitOnce(text: string) {
+  const { head, tail } = createStreamingMarkdownSplitter()(text);
+  return { head: head.join(""), tail };
+}
+
+// The shape of a long agent reply: sections of headings, nested lists, task lists, quotes,
+// links, literal brackets, entities, inline code, images and tables.
+function longReply(sections: number): string {
+  return Array.from(
+    { length: sections },
+    (_, index) => `## ${index + 1}. Area ${index}
+
+The list batches the pending text node only when the [text](https://example.com/${index}) changed. Q&A, \`a && b\` and [x] stay literal.
+
+- Keep **first paint** under \`${index}ms\`
+  - Measured with \`performance.mark("${index}")\`
+- Avoid layout thrash during \`scroll\`
+
+1. Snapshot the state
+   1. Freeze everything before the last blank line
+2. Commit once per frame
+
+> **Note:** the anchor invalidates a frozen prefix.
+>
+> > Nested: the parser measures the tool output.
+
+#### Checklist
+
+- [x] Baseline captured on desktop
+- [ ] Baseline captured on Android
+
+| Step | Result |
+| --- | --- |
+| ${index} | Ready |
+
+![Diagram ${index}](https://example.com/${index}.png)
+
+---
+
+`,
+  ).join("");
+}
+
+describe("streaming Markdown split", () => {
   it("commits earlier blocks only after the following source line is complete", () => {
-    expect(splitStreamingMarkdown("First.\n\nSecond", true).head).toBe("");
-    expect(splitStreamingMarkdown("First.\n\nSecond\n", true)).toEqual({
+    expect(splitOnce("First.\n\nSecond").head).toBe("");
+    expect(splitOnce("First.\n\nSecond\n")).toEqual({
       head: "First.\n\n",
       tail: "Second\n",
     });
@@ -27,39 +85,94 @@ describe("native streaming Markdown", () => {
     "| A | B |\n| --- | --- |\n| x | y |\n",
     "```ts\nconst value = 1;\n```\n",
     "<div>\nbody\n\nmore\n</div>\n",
-    "[label]\n\n[label]: /target\n",
-    "[label]: /target\n\n[label]\n",
+    "- [x] done\n- [ ] open\n",
   ])("keeps an unfinished construct together: %s", (block) => {
     const prefix = "Introduction.\n\n";
     const source = prefix + block;
-    const split = splitStreamingMarkdown(source, true);
+    const split = splitOnce(source);
     expect(split.head.length).toBeLessThanOrEqual(prefix.length);
     expect(split.head + split.tail).toBe(source);
     let previous = 0;
-    for (let end = 0; end <= source.length; end++) {
-      const prefixSplit = splitStreamingMarkdown(source.slice(0, end), true);
-      expect(prefixSplit.head.length, `prefix ${end} of ${source}`).toBeGreaterThanOrEqual(
-        previous,
-      );
-      previous = prefixSplit.head.length;
+    for (const { text, head } of streamSplits(source)) {
+      expect(head.length, `prefix ${text.length} of ${source}`).toBeGreaterThanOrEqual(previous);
+      previous = head.length;
     }
   });
   it("preserves the indentation that controls fence content and list continuation", () => {
     for (const tail of ["   ```ts\n   const n = 1;\n", "   - first\n     continued\n"]) {
-      expect(splitStreamingMarkdown(`Intro.\n\n${tail}`, true)).toEqual({
-        head: "Intro.\n\n",
-        tail,
-      });
+      expect(splitOnce(`Intro.\n\n${tail}`)).toEqual({ head: "Intro.\n\n", tail });
     }
   });
-  it("keeps unresolved references and HTML in the tail even after later blocks", () => {
-    for (const block of ["[label]", "[label]: /target", "<div>body</div>"]) {
-      expect(splitStreamingMarkdown(`Intro.\n\n${block}\n\nNext.\n\nEnd.\n`, true).head).toBe(
-        "Intro.\n\n",
+  it("commits task lists and literal brackets once a later block starts", () => {
+    for (const block of ["- [x] done\n- [ ] open", "Read [the notes] first.", "Q&A: `a && b`"]) {
+      expect(splitOnce(`Intro.\n\n${block}\n\nNext.\n\nEnd.\n`).head).toBe(
+        `Intro.\n\n${block}\n\nNext.\n\n`,
       );
     }
   });
-
+  it("keeps HTML and everything after it in the tail", () => {
+    expect(splitOnce("Intro.\n\n<div>body</div>\n\nNext.\n\nEnd.\n").head).toBe("Intro.\n\n");
+  });
+  it("renders a message with a link definition as one document", () => {
+    const source = "See [label].\n\nNext.\n\n[label]: /target\n\nEnd.\n";
+    const definitionEnd = source.indexOf("/target\n") + "/target\n".length;
+    for (const { text, head } of streamSplits(source)) {
+      if (text.length >= definitionEnd) expect(head, `prefix ${text.length}`).toBe("");
+    }
+    // Before the definition arrives, the reference is plain text and its block commits.
+    expect(splitOnce(source.slice(0, source.indexOf("[label]:"))).head).toBe("See [label].\n\n");
+    expect(splitOnce("[label]: /target\n\nSee [label].\n\nEnd.\n").head).toBe("");
+  });
+  it("never loses source and only retreats for a definition across every prefix", () => {
+    const fixture = readFileSync(new URL("./streaming.fixture.md", import.meta.url), "utf8");
+    let previous = 0;
+    for (const { text, head, tail } of streamSplits(fixture)) {
+      expect(head.length, `prefix ${text.length}`).toBeGreaterThanOrEqual(previous);
+      expect(head + tail).toBe(text);
+      previous = head.length;
+    }
+    expect(previous).toBeGreaterThan(1000);
+  }, 15000);
+  it("keeps the tail to the last block across a long reply", () => {
+    const reply = longReply(40);
+    const split = createStreamingMarkdownSplitter();
+    let longestTail = 0;
+    for (let end = reply.indexOf("\n") + 1; end > 0; end = reply.indexOf("\n", end) + 1) {
+      longestTail = Math.max(longestTail, split(reply.slice(0, end)).tail.length);
+    }
+    // The longest block is one section's task list or table, not the reply.
+    expect(reply.length).toBeGreaterThan(20_000);
+    expect(longestTail).toBeLessThan(400);
+  }, 15000);
+  it("re-renders a bounded amount of the head per frame however long the reply grows", () => {
+    const reply = longReply(40);
+    let previous: string[] = [];
+    let mostInOneFrame = 0;
+    for (const { parts, head } of streamSplits(reply, 7)) {
+      const rerendered = parts
+        .filter((part, index) => part !== previous[index])
+        .reduce((sum, part) => sum + part.length, 0);
+      mostInOneFrame = Math.max(mostInOneFrame, rerendered);
+      expect(head).toBe(reply.slice(0, head.length));
+      previous = parts;
+    }
+    expect(previous.length).toBeGreaterThan(5);
+    // One sealed part's worth plus a block, not the reply.
+    expect(mostInOneFrame).toBeLessThan(2500);
+  }, 15000);
+  it("finds the same split incrementally as from scratch at every prefix", () => {
+    const fixture = readFileSync(new URL("./streaming.fixture.md", import.meta.url), "utf8");
+    for (const source of [
+      fixture,
+      longReply(3),
+      "Intro.\n\n[label]\n\nNext.\n\n[label]: /target\n\nEnd.\n",
+      "Intro.\n\n- one\n\n  continued\n\nAfter.\n\n<div>\nbody\n</div>\n\nTail.\n",
+    ]) {
+      for (const { text, head } of streamSplits(source)) {
+        expect(head, `prefix ${text.length}`).toBe(splitOnce(text).head);
+      }
+    }
+  }, 30000);
   it.each([
     [
       "the long mixed fixture",
@@ -102,80 +215,383 @@ describe("native streaming Markdown", () => {
     ],
     ["a BOM inside the mutable suffix", "# Intro\n\n\uFEFF## Still prose\n\nMiddle.\n\nFinal.\n"],
   ])("matches full parsing with line-by-line updates for %s", (_name, source) => {
-    const findBoundary = createStreamingMarkdownBoundary();
+    const split = createStreamingMarkdownSplitter();
     let prefix = "";
     for (const line of source.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
       prefix += line;
-      expect(splitStreamingMarkdown(prefix, true, findBoundary)).toEqual(
-        splitStreamingMarkdown(prefix, true),
-      );
+      const { head, tail } = split(prefix);
+      expect({ head: head.join(""), tail }).toEqual(splitOnce(prefix));
     }
   });
 
-  it("only parses the mutable suffix when new lines follow a reusable boundary", () => {
-    const findBoundary = createStreamingMarkdownBoundary();
-    const parse = vi.mocked(fromMarkdown);
-    const head = "First paragraph.\n\n```js\nconst value = 2;\n```\n\n";
-    const tail = "End.\n";
-    expect(splitStreamingMarkdown(head + tail, true, findBoundary).head).toBe(head);
-    parse.mockClear();
-    const append = "\nNext.\n";
-    expect(splitStreamingMarkdown(head + tail + append, true, findBoundary).head).toBe(
-      head + tail + "\n",
+  it("parses only the source after the settled head", () => {
+    const parsed: string[] = [];
+    const split = createStreamingMarkdownSplitter((completeLines) => {
+      parsed.push(completeLines);
+      return fromMarkdown(completeLines);
+    });
+    const blocks = Array.from({ length: 200 }, (_, index) => `Paragraph ${index}.\n\n`).join("");
+    split(blocks);
+    parsed.length = 0;
+    expect(split(`${blocks}Next.\n`).head.join("")).toBe(blocks);
+    expect(parsed).toEqual(["Paragraph 199.\n\nNext.\n"]);
+    parsed.length = 0;
+    split(`${blocks}Next.\nmore`);
+    expect(parsed).toEqual([]);
+  });
+  it("starts over when the source no longer extends what it split", () => {
+    const split = createStreamingMarkdownSplitter();
+    expect(split("First.\n\nSecond.\n").head).toEqual(["First.\n\n"]);
+    expect(split("Other.\n\nText.\n").head).toEqual(["Other.\n\n"]);
+    expect(split("[a]: /b\n\nOther.\n").head).toEqual([]);
+    expect(split("Fresh.\n\nText.\n").head).toEqual(["Fresh.\n\n"]);
+  });
+});
+
+const STREAM_FLAGS = { latexMath: false, hardSoftBreaks: true, admonitions: true };
+
+function collectNodes(node: ASTNode, result: ASTNode[] = []): ASTNode[] {
+  result.push(node);
+  node.children?.forEach((child) => collectNodes(child, result));
+  return result;
+}
+
+describe("stabilizeStreamingMarkdown — inline code spans", () => {
+  it("withholds dangling opening backticks and closes open inline code spans", () => {
+    expect(stabilizeStreamingMarkdown("Use `")).toBe("Use ");
+    expect(stabilizeStreamingMarkdown("Use ``")).toBe("Use ");
+    expect(stabilizeStreamingMarkdown("Use `inlineblock")).toBe("Use `inlineblock`");
+    expect(stabilizeStreamingMarkdown("Use `inlineblock`")).toBe("Use `inlineblock`");
+    expect(stabilizeStreamingMarkdown("Use ``foo ` bar")).toBe("Use ``foo ` bar``");
+    expect(stabilizeStreamingMarkdown("Use ``foo ` bar`")).toBe("Use ``foo ` bar``");
+    expect(stabilizeStreamingMarkdown("Use ``foo ` bar``")).toBe("Use ``foo ` bar``");
+  });
+
+  it("ignores escaped backticks and leaves closed spans alone", () => {
+    expect(stabilizeStreamingMarkdown("Use \\`literal")).toBe("Use \\`literal");
+    expect(stabilizeStreamingMarkdown("Use `a` and `b")).toBe("Use `a` and `b`");
+  });
+
+  it("lets inline-code file paths resolve before the closing backtick arrives", async () => {
+    const stabilized = stabilizeStreamingMarkdown(
+      "Open `packages/app/src/components/markdown/renderer.tsx",
     );
-    expect(parse.mock.calls.map(([source]) => source)).toEqual([tail + append]);
-    parse.mockClear();
-    splitStreamingMarkdown(head + tail + append + "partial", true, findBoundary);
-    expect(parse).not.toHaveBeenCalled();
+    expect(stabilized).toBe("Open `packages/app/src/components/markdown/renderer.tsx`");
+    const prepared = prepareMarkdownSource(stabilized, "/repo");
+    const ast = recognizeTextLinks(
+      await parseMarkdown(prepared.render(), STREAM_FLAGS),
+      prepared.linkRecognition.text,
+      prepared.linkRecognition.inlineCode,
+    );
+    const links = collectNodes(ast).filter((node) => node.type === "Link");
+    expect(links.map((link) => link.attributes?.url)).toEqual([
+      "packages/app/src/components/markdown/renderer.tsx",
+    ]);
+  });
+});
+
+describe("stabilizeStreamingMarkdown — emphasis, strong, and strikethrough", () => {
+  it("withholds bare openers, closes across spaces, and strips partial closers", async () => {
+    expect(stabilizeStreamingMarkdown("This is *")).toBe("This is ");
+    expect(stabilizeStreamingMarkdown("This is **")).toBe("This is ");
+    expect(stabilizeStreamingMarkdown("This is ***")).toBe("This is ");
+    expect(stabilizeStreamingMarkdown("This is ~~")).toBe("This is ");
+    expect(stabilizeStreamingMarkdown("This is _")).toBe("This is ");
+    expect(stabilizeStreamingMarkdown("This is __")).toBe("This is ");
+
+    expect(stabilizeStreamingMarkdown("This is **bold")).toBe("This is **bold**");
+    expect(stabilizeStreamingMarkdown("This is **very ")).toBe("This is **very** ");
+    expect(stabilizeStreamingMarkdown("This is **bold*")).toBe("This is **bold**");
+    expect(stabilizeStreamingMarkdown("This is **bold**")).toBe("This is **bold**");
+    expect(stabilizeStreamingMarkdown("This is ***bold italic*")).toBe("This is ***bold italic***");
+    expect(stabilizeStreamingMarkdown("This is ***bold italic**")).toBe(
+      "This is ***bold italic***",
+    );
+    expect(stabilizeStreamingMarkdown("This is ~~strike~")).toBe("This is ~~strike~~");
+    expect(stabilizeStreamingMarkdown("This is __under_")).toBe("This is __under__");
+
+    // Trailing space inside open bold must still parse as Strong in MD4C.
+    const ast = await parseMarkdown(stabilizeStreamingMarkdown("This is **very "), STREAM_FLAGS);
+    expect(collectNodes(ast).some((node) => node.type === "Strong")).toBe(true);
   });
 
-  it.each([
-    ["## First\n## Second\n", "## Third\n"],
-    ["| A | B |\n| --- | --- |\n| a | b |\n\nSecond.\n\n", "Third.\n"],
-  ])("reuses closed Markdown blocks independently of math protection", (initial, append) => {
-    const findBoundary = createStreamingMarkdownBoundary();
-    const parse = vi.mocked(fromMarkdown);
-    const { tail } = splitStreamingMarkdown(initial, true, findBoundary);
-    parse.mockClear();
-    const incremental = splitStreamingMarkdown(initial + append, true, findBoundary);
-    expect(parse.mock.calls.map(([source]) => source)).toEqual([tail + append]);
-    expect(incremental).toEqual(splitStreamingMarkdown(initial + append, true));
+  it("closes nested inline constructs in LIFO order", () => {
+    expect(stabilizeStreamingMarkdown("**bold and *italic")).toBe("**bold and *italic***");
+    expect(stabilizeStreamingMarkdown("**bold and *italic* more")).toBe(
+      "**bold and *italic* more**",
+    );
+    expect(stabilizeStreamingMarkdown("**using `code")).toBe("**using `code`**");
+    expect(stabilizeStreamingMarkdown("**using `")).toBe("**using** ");
+    expect(stabilizeStreamingMarkdown("**see [the `config")).toBe(
+      `**see [the \`config\`](${PENDING_MARKDOWN_LINK})**`,
+    );
   });
 
-  it.each(["[label]: /target\n", "<details>\n"])(
-    "falls back to the full source when document context is added: %s",
-    (append) => {
-      const findBoundary = createStreamingMarkdownBoundary();
-      const parse = vi.mocked(fromMarkdown);
-      const initial = "First paragraph.\n\nSecond.\n\n";
-      splitStreamingMarkdown(initial, true, findBoundary);
-      parse.mockClear();
-      const source = initial + append;
-      const incremental = splitStreamingMarkdown(source, true, findBoundary);
-      expect(parse.mock.calls[0]?.[0]).toBe(source);
-      expect(incremental).toEqual(splitStreamingMarkdown(source, true));
-    },
-  );
+  it("does not misread intraword underscores, multiplication, or single tildes", () => {
+    expect(stabilizeStreamingMarkdown("Use my_var_name")).toBe("Use my_var_name");
+    expect(stabilizeStreamingMarkdown("Use my_")).toBe("Use my_");
+    expect(stabilizeStreamingMarkdown("Result is 2 * 3")).toBe("Result is 2 * 3");
+    expect(stabilizeStreamingMarkdown("Result is 2*3")).toBe("Result is 2*3");
+    expect(stabilizeStreamingMarkdown("Takes ~50ms in ~/dev")).toBe("Takes ~50ms in ~/dev");
+    expect(stabilizeStreamingMarkdown("Escaped \\*text")).toBe("Escaped \\*text");
+  });
+});
 
-  it("reuses the same splitter safely after a replacement, rewind or restart", () => {
-    const findBoundary = createStreamingMarkdownBoundary();
-    const initial = "First paragraph.\n\nSecond.\n\nThird.\n";
-    for (const source of [initial, "Edited.\n\nSecond.\n\n", "Edited.\n", "", initial]) {
-      expect(splitStreamingMarkdown(source, true, findBoundary)).toEqual(
-        splitStreamingMarkdown(source, true),
+describe("stabilizeStreamingMarkdown — links, images, and reference definitions", () => {
+  it("stabilizes links across every streaming stage without leaking URLs", () => {
+    expect(stabilizeStreamingMarkdown("See [")).toBe("See ");
+    expect(stabilizeStreamingMarkdown("See [Paseo docs")).toBe(
+      `See [Paseo docs](${PENDING_MARKDOWN_LINK})`,
+    );
+    expect(stabilizeStreamingMarkdown("See [Paseo docs]")).toBe(
+      `See [Paseo docs](${PENDING_MARKDOWN_LINK})`,
+    );
+    expect(stabilizeStreamingMarkdown("See [Paseo docs](")).toBe(
+      `See [Paseo docs](${PENDING_MARKDOWN_LINK})`,
+    );
+    expect(stabilizeStreamingMarkdown("See [Paseo docs](https://example.com/very/long/url")).toBe(
+      `See [Paseo docs](${PENDING_MARKDOWN_LINK})`,
+    );
+    expect(stabilizeStreamingMarkdown("See [Paseo docs][ref")).toBe(
+      `See [Paseo docs](${PENDING_MARKDOWN_LINK})`,
+    );
+    expect(stabilizeStreamingMarkdown("See [Paseo docs](https://example.com/doc)")).toBe(
+      "See [Paseo docs](https://example.com/doc)",
+    );
+  });
+
+  it("handles nested formatting, balanced parens in URLs, identifier brackets, and CJK", () => {
+    expect(stabilizeStreamingMarkdown("See [`src/foo.ts")).toBe(
+      `See [\`src/foo.ts\`](${PENDING_MARKDOWN_LINK})`,
+    );
+    expect(
+      stabilizeStreamingMarkdown("See [Wiki](https://en.wikipedia.org/wiki/Function_(math"),
+    ).toBe(`See [Wiki](${PENDING_MARKDOWN_LINK})`);
+    expect(
+      stabilizeStreamingMarkdown("See [Wiki](https://en.wikipedia.org/wiki/Function_(math))"),
+    ).toBe("See [Wiki](https://en.wikipedia.org/wiki/Function_(math))");
+    expect(stabilizeStreamingMarkdown("Check arr[0")).toBe("Check arr[0");
+    expect(stabilizeStreamingMarkdown("Check arr[0]")).toBe("Check arr[0]");
+    expect(stabilizeStreamingMarkdown("查看[文档")).toBe(`查看[文档](${PENDING_MARKDOWN_LINK})`);
+    expect(stabilizeStreamingMarkdown("See [TODO] next")).toBe("See [TODO] next");
+  });
+
+  it("withholds incomplete images and reference definitions without affecting exclamation marks", () => {
+    expect(stabilizeStreamingMarkdown("Done!")).toBe("Done!");
+    expect(stabilizeStreamingMarkdown("See ![")).toBe("See ");
+    expect(stabilizeStreamingMarkdown("See ![Shot](https://example.com/a.png")).toBe("See ");
+    expect(stabilizeStreamingMarkdown("See ![Shot](https://example.com/a.png)")).toBe(
+      "See ![Shot](https://example.com/a.png)",
+    );
+    expect(stabilizeStreamingMarkdown("Intro.\n\n[ref]: https://example.com")).toBe("Intro.\n\n");
+  });
+});
+
+describe("stabilizeStreamingMarkdown — headings, lists, blockquotes, and admonitions", () => {
+  it("withholds unfinished ATX headings and empty heading formatting", () => {
+    expect(stabilizeStreamingMarkdown("#")).toBe("");
+    expect(stabilizeStreamingMarkdown("##")).toBe("");
+    expect(stabilizeStreamingMarkdown("## ")).toBe("");
+    expect(stabilizeStreamingMarkdown("## **")).toBe("");
+    expect(stabilizeStreamingMarkdown("## Title")).toBe("## Title");
+    expect(stabilizeStreamingMarkdown("## **Title")).toBe("## **Title**");
+    expect(stabilizeStreamingMarkdown("#hashtag")).toBe("#hashtag");
+  });
+
+  it("prevents a bullet list dash after a paragraph from flashing as a Setext H2", async () => {
+    for (const prefix of ["Steps:\n-", "Steps:\n- ", "Steps:\n--", "Steps:\n="]) {
+      const stabilized = stabilizeStreamingMarkdown(prefix);
+      expect(stabilized).toBe("Steps:\n");
+      const ast = await parseMarkdown(stabilized, STREAM_FLAGS);
+      expect(ast.children?.map((node) => node.type)).toEqual(["Paragraph"]);
+    }
+    const listAst = await parseMarkdown(
+      stabilizeStreamingMarkdown("Steps:\n- First"),
+      STREAM_FLAGS,
+    );
+    expect(listAst.children?.map((node) => node.type)).toEqual(["Paragraph", "UnorderedList"]);
+  });
+
+  it("withholds empty list markers, task checkboxes, thematic break prefixes, and bare ***", () => {
+    for (const input of [
+      "-",
+      "- ",
+      "- [",
+      "- [ ",
+      "- [x",
+      "- [ ]",
+      "- [ ] ",
+      "1",
+      "1.",
+      "1. ",
+      "1. **",
+      "--",
+      "***",
+      "___",
+    ]) {
+      expect(stabilizeStreamingMarkdown(input), input).toBe("");
+    }
+    expect(stabilizeStreamingMarkdown("- Item")).toBe("- Item");
+    expect(stabilizeStreamingMarkdown("- [ ] Task")).toBe("- [ ] Task");
+    expect(stabilizeStreamingMarkdown("- [Link")).toBe(`- [Link](${PENDING_MARKDOWN_LINK})`);
+    expect(stabilizeStreamingMarkdown("1. **First")).toBe("1. **First**");
+    expect(stabilizeStreamingMarkdown("100 items")).toBe("100 items");
+  });
+
+  it("withholds empty new blockquotes and incomplete admonitions until body text arrives", () => {
+    for (const input of [
+      ">",
+      "> ",
+      "> [",
+      "> [!",
+      "> [!NOTE",
+      "> [!NOTE]",
+      "> [!NOTE]\n",
+      "> [!NOTE]\n> ",
+    ]) {
+      expect(stabilizeStreamingMarkdown(input), input).toBe("");
+    }
+    expect(stabilizeStreamingMarkdown("> [Click")).toBe(`> [Click](${PENDING_MARKDOWN_LINK})`);
+    expect(stabilizeStreamingMarkdown("> [!NOTE]\n> Body")).toBe("> [!NOTE]\n> Body");
+    expect(stabilizeStreamingMarkdown("> Line 1\n>")).toBe("> Line 1\n>");
+  });
+});
+
+describe("stabilizeStreamingMarkdown — fences, tables, HTML, and full prefix stability", () => {
+  it("withholds opening fences until content arrives and partial closing fences in quotes/lists", () => {
+    for (const input of [
+      "Intro\n\n`",
+      "Intro\n\n``",
+      "Intro\n\n```",
+      "Intro\n\n```mermaid",
+      "Intro\n\n```mermaid\n",
+    ]) {
+      expect(stabilizeStreamingMarkdown(input), input).toBe("Intro\n\n");
+    }
+    expect(stabilizeStreamingMarkdown("Intro\n\n```mermaid\ngraph LR")).toBe(
+      "Intro\n\n```mermaid\ngraph LR",
+    );
+    // Inline syntax inside open code fences stays verbatim.
+    expect(stabilizeStreamingMarkdown("```ts\nconst s = `template **not bold")).toBe(
+      "```ts\nconst s = `template **not bold",
+    );
+    // Partial closing fences inside top-level, blockquotes, and deep list items.
+    expect(stabilizeStreamingMarkdown("```ts\nconst a = 1;\n``")).toBe("```ts\nconst a = 1;\n");
+    expect(stabilizeStreamingMarkdown("```ts\nconst a = 1;\n`` ")).toBe("```ts\nconst a = 1;\n`` ");
+    expect(stabilizeStreamingMarkdown("> ```ts\n> const a = 1;\n> ``")).toBe(
+      "> ```ts\n> const a = 1;\n",
+    );
+    expect(stabilizeStreamingMarkdown("10. ```ts\n    const a = 1;\n    ``")).toBe(
+      "10. ```ts\n    const a = 1;\n",
+    );
+  });
+
+  it("withholds unconfirmed table headers, partial separators, and incomplete body rows", () => {
+    expect(stabilizeStreamingMarkdown("Intro\n\n| A | B |")).toBe("Intro\n\n");
+    expect(stabilizeStreamingMarkdown("Intro\n\n| A | B |\n| --- |")).toBe("Intro\n\n");
+    expect(stabilizeStreamingMarkdown("Intro\n\n| A | B |\n| --- | --- |")).toBe(
+      "Intro\n\n| A | B |\n| --- | --- |",
+    );
+    expect(stabilizeStreamingMarkdown("Intro\n\n| A | B |\n| --- | --- |\n| 1 | t")).toBe(
+      "Intro\n\n| A | B |\n| --- | --- |\n",
+    );
+    expect(stabilizeStreamingMarkdown("Intro\n\n| A | B |\n| --- | --- |\n| 1 | 2 |")).toBe(
+      "Intro\n\n| A | B |\n| --- | --- |\n| 1 | 2 |",
+    );
+    // Non-table pipe text falls through once line 2 is not a separator.
+    expect(stabilizeStreamingMarkdown("| bitwise\nnot a table")).toBe("| bitwise\nnot a table");
+  });
+
+  it("withholds incomplete HTML tags and comments without touching math comparisons", () => {
+    expect(stabilizeStreamingMarkdown("Before<br")).toBe("Before");
+    expect(stabilizeStreamingMarkdown("Before<!-- hidden")).toBe("Before");
+    expect(stabilizeStreamingMarkdown("a < b && c > d")).toBe("a < b && c > d");
+    expect(stabilizeStreamingMarkdown("List<string")).toBe("List<string");
+  });
+
+  it("stays idempotent and produces jump-free MD4C ASTs across every character prefix", async () => {
+    const sample = [
+      "## Summary of `MarkdownRenderer`",
+      "",
+      "Check **important details** and [Paseo docs](https://example.com/very/long/documentation) plus `packages/app/src/components/markdown/renderer.tsx`.",
+      "",
+      "Here are the next steps:",
+      "- First item with ~~old~~ and *new*",
+      "- [ ] Task item",
+      "",
+      "1. **Ordered** item",
+      "",
+      "> [!NOTE]",
+      "> Helpful callout body.",
+      "",
+      "```mermaid",
+      "graph LR",
+      "A --> B",
+      "```",
+      "",
+      "| Stage | Result |",
+      "| --- | --- |",
+      "| Step 1 | Ready |",
+      "| Step 2 | Done |",
+      "",
+      "Finished.",
+    ].join("\n");
+
+    const incremental = createStreamingMarkdownStabilizer();
+    for (let end = 0; end <= sample.length; end++) {
+      const prefix = sample.slice(0, end);
+      const stabilized = stabilizeStreamingMarkdown(prefix);
+      // Incremental checkpoint must match cold stabilization on every prefix.
+      expect(incremental.stabilize(prefix), `incremental parity at ${end}`).toBe(stabilized);
+      // Idempotence invariant
+      expect(stabilizeStreamingMarkdown(stabilized), `idempotent at ${end}`).toBe(stabilized);
+
+      if (!stabilized) continue;
+      const ast = await parseMarkdown(
+        prepareMarkdownSource(stabilized, "/repo").render(),
+        STREAM_FLAGS,
       );
+      const nodes = collectNodes(ast);
+
+      for (const node of nodes) {
+        // Never emit empty headings, blockquotes, admonitions, code blocks, or list items.
+        if (
+          node.type === "Heading" ||
+          node.type === "Blockquote" ||
+          node.type === "Admonition" ||
+          node.type === "CodeBlock" ||
+          node.type === "ListItem"
+        ) {
+          expect(
+            (node.children?.length ?? 0) > 0,
+            `non-empty ${node.type} at prefix ${end}: ${JSON.stringify(stabilized)}`,
+          ).toBe(true);
+        }
+        // Mermaid opening fence never flashes as a partial-language non-mermaid CodeBlock.
+        if (node.type === "CodeBlock") {
+          expect(node.attributes?.language, `code language at ${end}`).toBe("mermaid");
+        }
+        // "Here are the next steps:" never explodes into a Setext heading.
+        if (node.type === "Heading") {
+          const text = collectNodes(node)
+            .map((child) => child.content ?? "")
+            .join("");
+          expect(text, `no setext explosion at ${end}`).not.toContain("Here are the next steps");
+        }
+        // Raw Markdown delimiters and URLs never leak into prose text nodes.
+        if (node.type === "Text") {
+          const content = node.content ?? "";
+          expect(content, `no raw ** at ${end}`).not.toContain("**");
+          expect(content, `no raw backtick at ${end}`).not.toContain("`");
+          expect(content, `no raw URL leak at ${end}`).not.toContain("https://example.com");
+          expect(content, `no raw table pipe at ${end}`).not.toContain("| Stage");
+          expect(content, `no raw admonition tag at ${end}`).not.toContain("[!NOTE");
+        }
+      }
     }
-  });
-  it("never retreats or loses source across every prefix of mixed Markdown", () => {
-    const fixture = readFileSync(new URL("./streaming.fixture.md", import.meta.url), "utf8");
-    let previous = 0;
-    for (let end = 0; end <= fixture.length; end++) {
-      const text = fixture.slice(0, end);
-      const { head, tail } = splitStreamingMarkdown(text, true);
-      expect(head.length, `prefix ${end}`).toBeGreaterThanOrEqual(previous);
-      expect(head + tail).toBe(text);
-      previous = head.length;
-    }
-    expect(previous).toBeGreaterThan(1000);
-  }, 15000);
+
+    // Switching to an unrelated or shorter message resets the checkpoint cleanly.
+    expect(incremental.stabilize("```ts\nconst x = 1;\n`")).toBe("```ts\nconst x = 1;\n");
+    expect(incremental.stabilize("Plain\nCheck `inline")).toBe("Plain\nCheck `inline`");
+  }, 20000);
 });

@@ -3,13 +3,14 @@ import { useEffect, useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { pluginListQueryKey } from "./plugin-list";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { useHostFeatureAvailability } from "@/runtime/host-features";
+import { useHostFeature, useHostFeatureAvailability } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { pluginExecutionApprovals } from "./execution-approval";
 import { isLatexBuild } from "@/updates/latex-distribution";
 import { pluginRegistry } from "./registry";
 import { syncPluginCatalog } from "./catalog-sync-model";
 import { useAllowedDevicePlugins, useSyncDevicePluginWindows } from "./device-blocks";
-import { createDeviceCatalog } from "./device-catalog";
+import { createDeviceCatalog, setAllowedDevicePlugins } from "./device-catalog";
 
 export function PluginCatalogSync({
   serverId,
@@ -21,9 +22,16 @@ export function PluginCatalogSync({
   const audio = useVoiceAudioEngineOptional();
   const connected = useHostRuntimeIsConnected(serverId);
   const supported = useHostFeatureAvailability(serverId, "plugins");
+  const supportsProviderSnapshots = useHostFeature(serverId, "providersSnapshot");
+  const pluginManagementSupported = useHostFeature(serverId, "pluginManagement");
   const queryClient = useQueryClient();
   const device = useMemo(
-    () => (isLatexBuild ? createDeviceCatalog(serverId, pluginRegistry) : undefined),
+    () =>
+      isLatexBuild
+        ? createDeviceCatalog(serverId, pluginRegistry, (ids) =>
+            setAllowedDevicePlugins(serverId, ids),
+          )
+        : undefined,
     [serverId],
   );
   useSyncDevicePluginWindows(serverId);
@@ -46,12 +54,36 @@ export function PluginCatalogSync({
       audio,
       connected,
       supported,
+      supportsProviderSnapshots,
+      pluginManagementSupported,
       registry,
+      approvals: device ? undefined : pluginExecutionApprovals,
       onCatalogChanged: () => {
         void queryClient.invalidateQueries({ queryKey: pluginListQueryKey(serverId) });
       },
     });
-  }, [audio, client, connected, serverId, supported, registry, enabled, queryClient]);
-  useEffect(() => () => registry.removeHost(serverId), [registry, serverId]);
+  }, [
+    audio,
+    client,
+    connected,
+    device,
+    enabled,
+    pluginManagementSupported,
+    queryClient,
+    registry,
+    serverId,
+    supported,
+    supportsProviderSnapshots,
+  ]);
+  useEffect(
+    () => () => {
+      if (device) device.setAllowed([]);
+      else {
+        pluginExecutionApprovals.clearHostPending(serverId);
+        registry.removeHost(serverId);
+      }
+    },
+    [device, registry, serverId],
+  );
   return null;
 }

@@ -105,6 +105,7 @@ function staysVisibleWhenCollapsed(item: StreamItem): boolean {
   return (
     isTurnTrigger(item) ||
     item.kind === "compaction" ||
+    item.kind === "provider_switch" ||
     isChatWarning(item) ||
     // Missing turn IDs can bridge a boundary. Keep a mixed group visible even then.
     getNotificationGroup(item)?.items.some((notice) => notice.turnId !== item.turnId) === true

@@ -16,7 +16,7 @@ import { resolveAssistantImageSource } from "@/utils/assistant-image-source";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { resolveMarkdownPreviewImageSource } from "./image-source";
-import { prepareMarkdownSource, type MarkdownImage } from "./source";
+import { prepareMarkdownSource, type MarkdownDestinations, type MarkdownImage } from "./source";
 import { decodeMarkdownImage, getMarkdownImageStatus } from "./image-decoding";
 
 interface AcquiredImage {
@@ -62,26 +62,31 @@ export function useMarkdownSource(
   links: {
     commandNames?: ReadonlySet<string>;
     forgeReferencePattern?: string;
-    external?: boolean;
+    destinations?: MarkdownDestinations;
   } = {},
+  /** Identity of this occurrence's image acquisitions. Defaults to one per call site. */
+  occurrence?: string,
 ) {
-  const occurrenceKey = useId();
-  const { client, filePath, workspaceRoot, serverId } = context;
-  const { commandNames, forgeReferencePattern, external } = links;
+  const ownOccurrence = useId();
+  const occurrenceKey = occurrence ?? ownOccurrence;
+  const { commandNames, forgeReferencePattern, destinations = "host" } = links;
+  const httpsOnly = destinations === "https";
+  const { client, filePath, serverId } = context;
+  const workspaceRoot = httpsOnly ? undefined : context.workspaceRoot;
   const prepared = useMemo(
     () =>
       prepareMarkdownSource(text, workspaceRoot, {
         supportsSvg: isWeb,
         commandNames,
         forgeReferencePattern,
-        external,
+        destinations,
       }),
-    [text, workspaceRoot, commandNames, forgeReferencePattern, external],
+    [text, workspaceRoot, commandNames, forgeReferencePattern, destinations],
   );
   const selectSources = useShallow(collectSources);
   const sources = selectSources(prepared.images);
   const acquisitions = useMemo(() => {
-    if (sources.length === 0) return NO_IMAGES;
+    if (httpsOnly || sources.length === 0) return NO_IMAGES;
     const port = client
       ? {
           readFile: (cwd: string, path: string) => client.readFile(cwd, path),
@@ -104,7 +109,7 @@ export function useMarkdownSource(
         unavailableMessage: "Image unavailable",
       });
     });
-  }, [sources, client, filePath, workspaceRoot, serverId, occurrenceKey]);
+  }, [sources, client, filePath, workspaceRoot, serverId, occurrenceKey, httpsOnly]);
   const acquisitionQueries = useMemo(
     () =>
       acquisitions.length === 0

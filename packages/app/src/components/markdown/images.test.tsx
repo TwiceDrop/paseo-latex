@@ -65,6 +65,7 @@ afterEach(() => {
 function renderMarkdownSource(
   text: string,
   initialProps: MarkdownImageContext & { text?: string },
+  options?: Parameters<typeof useMarkdownSource>[2],
 ) {
   // No retries: a failed read settles at once. For a host's Markdown this is the state once the
   // retries have run out on a host that is slow to connect.
@@ -74,7 +75,7 @@ function renderMarkdownSource(
   );
   const rendered = renderHook(
     (props: MarkdownImageContext & { text?: string }) =>
-      useMarkdownSource(props.text ?? text, props),
+      useMarkdownSource(props.text ?? text, props, options),
     { wrapper, initialProps },
   );
   return { ...rendered, queryClient };
@@ -107,6 +108,35 @@ it("shows the alt text of a file image in Markdown that belongs to no host", asy
   await waitFor(() =>
     expect(result.current.markdown.replace(PENDING_MARKDOWN_IMAGE, "pending")).toBe("Chart"),
   );
+});
+
+it("never calls client.readFile when destinations are restricted to https", async () => {
+  const files = createHostFiles();
+  const { result, queryClient } = renderMarkdownSource(
+    "![Local](/etc/passwd) ![Relative](chart.png) ![Unc](\\\\\\\\host\\\\share\\\\x.png) ![RemoteFile](file://host/share/x.png)",
+    { serverId: "srv_test", workspaceRoot: "/repo", client: files },
+    { destinations: "https" },
+  );
+
+  await waitFor(() => {
+    expect(queryClient.isFetching()).toBe(0);
+    expect(result.current.markdown).toBe("Local Relative Unc RemoteFile");
+  });
+  expect(files.reads).toEqual([]);
+});
+
+it("never calls client.readFile for UNC, remote file URI, or Windows device paths in host Markdown", async () => {
+  const files = createHostFiles();
+  const { result, queryClient } = renderMarkdownSource(
+    "![Unc](\\\\\\\\host\\\\share\\\\x.png) ![SlashUnc](//host/share/x.png) ![Remote](file://host/share/x.png) ![Pipe](\\\\\\\\.\\\\pipe\\\\foo)",
+    { serverId: "srv_test", workspaceRoot: "C:/repo", client: files },
+  );
+
+  await waitFor(() => {
+    expect(queryClient.isFetching()).toBe(0);
+    expect(result.current.markdown).toBe("Unc SlashUnc Remote Pipe");
+  });
+  expect(files.reads).toEqual([]);
 });
 
 it("keeps the copy metadata and acquisition stable while surrounding text grows", async () => {

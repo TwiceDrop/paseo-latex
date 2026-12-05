@@ -15,10 +15,28 @@ import { resolveFilePreviewReadTarget } from "@/file-explorer/preview-target";
 import { useFileDownload } from "@/hooks/use-file-download";
 import { useAppActivelyVisible } from "@/hooks/use-app-visible";
 import { usePublishPanelInstanceAttributes } from "@/panels/panel-instance-attributes";
-import { useSessionStore } from "@/stores/session-store";
+import {
+  useHostRuntimeConnectionStatus,
+  type HostRuntimeConnectionStatus,
+} from "@/runtime/host-runtime";
 import { buildAbsoluteExplorerPath } from "@/utils/explorer-paths";
 import { formatFileSize } from "@/utils/format-file-size";
 import type { WorkspaceFileLocation } from "@/workspace/file-open";
+
+function FilePreviewDownload({
+  serverId,
+  connectionStatus,
+  target,
+  size,
+}: {
+  serverId: string;
+  connectionStatus: HostRuntimeConnectionStatus;
+  target: ReturnType<typeof resolveFilePreviewReadTarget>;
+  size?: number;
+}) {
+  if (connectionStatus !== "online" || !target) return null;
+  return <FileDownloadToolbar serverId={serverId} target={target} size={size} />;
+}
 
 /**
  * The file tab: stats the file, picks its panel and mounts it. The panel reads, saves and shows
@@ -39,7 +57,8 @@ export function FilePane({
   navigationRevision: number;
 }) {
   const { t } = useTranslation();
-  const connected = useSessionStore((state) => Boolean(state.sessions[serverId]?.client));
+  const connectionStatus = useHostRuntimeConnectionStatus(serverId);
+  const isHostUnavailable = connectionStatus === "offline" || connectionStatus === "error";
   const root = workspaceRoot.trim();
   const path = location.path.trim();
   const target = useMemo(
@@ -90,16 +109,16 @@ export function FilePane({
     [location.lineEnd, location.lineStart, path],
   );
 
-  const downloadToolbar =
-    connected && target ? (
-      <FileDownloadToolbar
-        serverId={serverId}
-        target={target}
-        size={snapshot.status === "ready" ? snapshot.size : undefined}
-      />
-    ) : null;
+  const downloadToolbar = (
+    <FilePreviewDownload
+      serverId={serverId}
+      connectionStatus={connectionStatus}
+      target={target}
+      size={snapshot.status === "ready" ? snapshot.size : undefined}
+    />
+  );
   let body;
-  if (!connected && target) {
+  if (isHostUnavailable && snapshot.status !== "ready" && target) {
     body = <Text style={styles.errorText}>{t("workspace.terminal.hostDisconnected")}</Text>;
   } else if (!handle || snapshot.status === "loading") {
     return (
@@ -167,14 +186,15 @@ function MountedFilePanel({
   revision: number;
   onModifiedChange: (modified: boolean) => void;
 }) {
-  const { state, setCurrentTabState } = usePaneContext();
+  const { tabId, state, setCurrentTabState } = usePaneContext();
   const tab = useMemo<PluginTab>(
     () => ({
+      id: tabId,
       setModified: onModifiedChange,
       state,
       setState: setCurrentTabState,
     }),
-    [onModifiedChange, state, setCurrentTabState],
+    [tabId, onModifiedChange, state, setCurrentTabState],
   );
   useEffect(() => () => onModifiedChange(false), [onModifiedChange]);
   return <FilePanelView panel={panel} file={file} tab={tab} params={params} revision={revision} />;

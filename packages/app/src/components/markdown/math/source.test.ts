@@ -1,7 +1,7 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { describe, expect, it, vi } from "vitest";
 import { prepareMarkdownSource } from "../source";
-import { splitStreamingMarkdown } from "../streaming";
+import { createStreamingMarkdownSplitter } from "../streaming";
 import { prepareMathSource, protectMathStreamingBoundary } from "./source";
 
 vi.mock("mdast-util-from-markdown", { spy: true });
@@ -116,7 +116,7 @@ Following.
     let previous = 0;
     for (let end = 0; end <= source.length; end++) {
       const prefix = source.slice(0, end);
-      const proposed = splitStreamingMarkdown(prefix, true).head.length;
+      const proposed = createStreamingMarkdownSplitter()(prefix).head.join("").length;
       const boundary = protectMathStreamingBoundary(prefix, proposed);
       expect(boundary).toBeGreaterThanOrEqual(previous);
       for (const span of prepareMathSource(prefix, true).spans) {

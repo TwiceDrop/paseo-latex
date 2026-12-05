@@ -18,6 +18,13 @@ vi.mock("expo-image-picker", () => ({
 }));
 vi.mock("@/hooks/image-attachment-picker", () => import("./image-attachment-picker.native"));
 vi.mock("expo-image-manipulator", () => ({}));
+vi.mock("expo-file-system", () => ({
+  File: class {
+    open() {
+      throw new Error("Native filesystem is unavailable in this test");
+    }
+  },
+}));
 vi.mock("react-native", () => ({ Alert: { alert: picker.alert } }));
 vi.mock("@/constants/platform", () => ({ isWeb: false }));
 vi.mock("@/desktop/host", () => ({ isElectronRuntime: () => false }));

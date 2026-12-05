@@ -6,8 +6,23 @@ type Registry = Pick<
 >;
 type Install = Parameters<Registry["installCatalog"]>;
 
+const allowedByHost = new Map<string, ReadonlySet<string>>();
+
+export function setAllowedDevicePlugins(serverId: string, ids: readonly string[]) {
+  if (ids.length) allowedByHost.set(serverId, new Set(ids));
+  else allowedByHost.delete(serverId);
+}
+
+export function isDevicePluginAllowed(serverId: string, pluginId: string): boolean {
+  return allowedByHost.get(serverId)?.has(pluginId) ?? false;
+}
+
 /** Retain the last Host catalog so a device preference takes effect even while disconnected. */
-export function createDeviceCatalog(serverId: string, registry: Registry) {
+export function createDeviceCatalog(
+  serverId: string,
+  registry: Registry,
+  onAllowedChanged?: (ids: readonly string[]) => void,
+) {
   let allowed = new Set<string>();
   let latest: { catalog: Install[1]; options: Omit<Install[2], "replacePluginId"> } | undefined;
   function install(catalog: Install[1], options: Install[2]) {
@@ -34,11 +49,13 @@ export function createDeviceCatalog(serverId: string, registry: Registry) {
     setAllowed(ids: readonly string[]) {
       if (ids.length === 0) {
         allowed.clear();
+        onAllowedChanged?.(ids);
         filtered.removeHost(serverId);
         return;
       }
       if (ids.length === allowed.size && ids.every((id) => allowed.has(id))) return;
       allowed = new Set(ids);
+      onAllowedChanged?.(ids);
       if (latest) install(latest.catalog, latest.options);
     },
   };
